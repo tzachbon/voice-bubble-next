@@ -161,7 +161,6 @@ function validate(layout, events, trace) {
   );
   assert.equal(trace.filter((e) => e.kind === 'audio' && e.final).length, 1);
   const { transcript, early, finding } = events.find((e) => e.transcript);
-  const alex = ['tabs', 'overlap', 'drop'].includes(layout);
   const normalize = (s) =>
     s
       .toLowerCase()
@@ -171,9 +170,8 @@ function validate(layout, events, trace) {
       .replace(/\s+/g, ' ')
       .trim();
   assert.equal(normalize(finding), normalize(result.card));
-  assert.ok(normalize(transcript).endsWith(normalize(result.card)));
-  assert.doesNotMatch(transcript, alex ? /Mira|Sunday/i : /Alex|Thursday/i);
-  assert.equal(transcript.match(alex ? /Thursday/gi : /Sunday/gi)?.length, 1);
+  // Cover the entire recording, including the gap between selection and readback.
+  assert.equal(normalize(transcript), normalize(question ? early + ' ' + result.card : result.card));
   if (question) {
     const reply = trace.find((e) => e.kind === 'dialogue-audio');
     assert.match(

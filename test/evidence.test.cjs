@@ -18,7 +18,7 @@ function example() {
     { index: 0 },
     { index: 1, at: 200, body: result.card },
     result,
-    { transcript: 'Paris. ' + result.card, early: 'The capital is Paris.', finding: result.card },
+    { transcript: 'The capital is Paris. ' + result.card, early: 'The capital is Paris.', finding: result.card },
   ];
   const trace = [
     { kind: 'speech-accepted' },
@@ -47,6 +47,8 @@ test('evidence rejects failed runs, unrelated speech, stale tasks and late dialo
   const { events, trace } = example();
   validate('overlap', events, trace);
   for (const change of [
+    ({ events }) => (events.at(-1).transcript = 'The capital is Paris. The budget is now $400. ' + events.at(-1).finding),
+    ({ events }) => (events.at(-1).transcript = 'Paris. Paris. ' + events.at(-1).finding),
     ({ events }) => (events.find((e) => e.index === 1).at = 207),
     ({ events }) => (events.at(-1).early = 'Paris. The budget is now $400.'),
     ({ trace }) => (trace.find((e) => e.kind === 'planning').task = null),
