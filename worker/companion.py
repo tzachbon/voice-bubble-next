@@ -27,7 +27,7 @@ def independent_question(text):
         r"^(?:(?:and|so|also|then|please|okay|ok|hey)[,\s]+)*"
         r"(?:(?:can|could|would|will) you (?:please )?)?",
         "",
-        text.strip().casefold(),
+        text.strip().casefold().replace("’", "'"),
     )
     action = re.match(
         r"(?:look at|show|open|read|click|select|switch|inspect|type|send|navigate|check|summari[sz]e)\b",
@@ -52,24 +52,26 @@ def independent_question(text):
         return True
     qualifier = question[target.end():].strip(" ,")
     if qualifier and not re.match(
-        r"(?:today|yesterday|now|right now|recently|lately|since|before|after|"
-        r"last|this|over the|during|in the (?:past|last))\b", qualifier
+        r"(?:about|regarding|concerning|while|when|during|since|before|after|"
+        r"today|yesterday|now|right now|recently|lately|last|this|over the|"
+        r"in the (?:past|last))\b", qualifier
     ):
         if not (target.group().endswith("view") and qualifier.startswith(("of ", "on "))):
             return True
 
+    # Require a request for visible state or communication content on every
+    # surface. "What is ... in the chat?" alone can be a general question.
     inquiry = question[:target.start()].strip()
-    # Physical windows and screens are ambiguous. Require an explicit request
-    # for visible state. Questions about discussion content can be open-ended.
-    if re.search(r"\b(?:screen|window|view|app|tab)s?$", target.group()):
-        return not re.fullmatch(
-            r"what (?:changed|happened|has changed)"
-            r"|what(?:'s| is| was| are| were)(?: visible| displayed| shown| new| open| selected| happening| going on)?",
-            inquiry,
-        )
     return not re.fullmatch(
-        r"what(?:'s| is| was| are| were| did| do| has| have| had| changed| happened)\b.*"
-        r"|(?:who|when|where) (?:wrote|said|posted|replied|did|is|was)\b.*",
+        r"what(?: changed| happened| has changed|'s changed|'s happened)"
+        r"|what(?:'s| is| was| are| were)(?: visible| displayed| shown| new| open| selected| happening| going on)?"
+        r"|what(?:'s| is| was| are| were) (?:the )?(?:last |latest |most recent |new )?"
+        r"(?:messages?|updates?|posts?|repl(?:y|ies)|comments?|changes?|news|decisions?|summary)"
+        r"|what (?:is|was|were|has been|have been) (?:being )?(?:said|written|posted|discussed|decided|changed)"
+        r"|what (?:did|do|does|have|has|are|is|were|was) .+? "
+        r"(?:say|write|post|change|miss|saying|writing|posting|discussing|talking|said|written|posted|decided)"
+        r"(?: about(?: .+)?)?"
+        r"|(?:who|when) (?:wrote|said|posted|replied|responded|commented|sent)(?: .+)?",
         inquiry,
     )
 
@@ -303,11 +305,13 @@ async def main():
         if current:
             return
         task = store.active()
-        if task is None:
-            queue = store.list("queued")
-            if not queue:
-                return
+        # Freefall may auto-activate a new submission while a terminal
+        # operation settles. An older waiting goal still goes first.
+        queue = store.list("queued")
+        if queue and (task is None or queue[0].id < task.id):
             task = store.activate(queue[0].id)
+        if task is None:
+            return
         rev = revisions[task.id]
         hwnd, pid, created = targets[task.id].bound
 

@@ -143,10 +143,37 @@ class Guards(unittest.TestCase):
             ]
             self.assertEqual(windows.inspect(bound).labels, (nested.Name, nested.Name))
 
+    def test_route_depends_on_question_and_target_together(self):
+        for place in ("in this chat", "on screen", "in the other tab", "in my conversation"):
+            for clause in ("", " while I was away", " about the deadline"):
+                for request in (
+                    "What’s changed", "What was posted", "What is the latest message",
+                    "What did Alex say about our schedule", "What are they talking about",
+                ):
+                    text = f"{request} {place}{clause}?"
+                    with self.subTest(text=text):
+                        self.assertFalse(companion.independent_question(text))
+            for question in ("What is a good font to use", "What is proper etiquette"):
+                text = f"{question} {place}?"
+                with self.subTest(text=text):
+                    self.assertTrue(companion.independent_question(text))
+
     def test_independent_question_keeps_discussion_goals_on_desktop(self):
         for text in (
             "What changed in the discussion?",
             "What changed on screen?",
+            "What did they say in the other chat about the deadline?",
+            "What changed in the conversation while I was away?",
+            "What changed in this discussion while I was away?",
+            "What did Alice say in the other discussion about the deadline?",
+            "What did Alex say in the other tab?",
+            "What is the latest message on the screen?",
+            "What is the latest message on my screen?",
+            "What is the latest update in the active window?",
+            "What is the latest message in this thread about shipping?",
+            "What did I miss on screen while I was away?",
+            "Who replied in this tab?",
+            "What was said in the other window?",
             "What is visible on screen?",
             "What was said in the other discussion?",
             "What did I miss in the other discussion?",
@@ -193,6 +220,13 @@ class Guards(unittest.TestCase):
             "What is in the message header of an email?",
             "What happened in the Channel Tunnel in 1996?",
             "What is in the window cleaner?",
+            "What is the best way to tie a knot in the thread?",
+            "What is the probability of a bit error in the channel?",
+            "What is the origin of F in the chat?",
+            "What is a good way to introduce myself in the chat?",
+            "What is the history of the word in the message?",
+            "What is the weather in the Channel Islands?",
+            "What is the most recent version of the Windows operating system?",
             "What is new in the Windows 11 update?",
             "What is in the chat protocol header?",
             "What is causing condensation on the window?",
@@ -261,6 +295,9 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
     async def test_terminal_outcome_refuses_inflight_correction_during_cleanup(self):
         await self.exercise_voice("terminal")
 
+    async def test_waiting_goal_keeps_priority_during_terminal_cleanup(self):
+        await self.exercise_voice("queue")
+
     async def test_transcription_while_planner_loads(self):
         await self.exercise_voice("planner")
 
@@ -321,14 +358,21 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         if scenario != "planner":
             planner.set()
         recognized = "What is two plus two?" if scenario == "dialogue" else ""
-        if scenario in ("mute", "terminal"):
+        if scenario in ("mute", "terminal", "queue"):
             recognized = "Read the current discussion"
         selection = asyncio.Event()
         result = asyncio.Event()
         closed = asyncio.Event()
 
-        async def read_view(*args):
+        order = []
+        timeout = asyncio.Event()
+
+        async def read_view(goal, *args):
+            order.append(goal)
             selection.set()
+            if scenario == "queue" and len(order) == 1:
+                await timeout.wait()
+                raise TimeoutError()
             if scenario == "terminal":
                 raise TimeoutError()
             await result.wait()
@@ -364,7 +408,8 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         ):
             navigation.side_effect = lambda target, event, log: SimpleNamespace(
                 action="reading",
-                pending=asyncio.create_task(result.wait()) if scenario == "terminal" else None,
+                pending=asyncio.create_task(result.wait())
+                if scenario in ("terminal", "queue") and not order else None,
                 expected="selection",
                 cancelled=threading.Event(),
                 killswitch=unittest.mock.Mock(),
@@ -374,9 +419,29 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             )
             job = asyncio.create_task(companion.main())
             try:
-                if scenario in ("mute", "terminal"):
+                if scenario in ("mute", "terminal", "queue"):
                     send("bind", hwnd=7, owner=37)
                 send("submit", turn="one", pcm="AAA=", rate=16000)
+                if scenario == "queue":
+                    await wait_for(selection.is_set)
+                    send("mute")
+                    recognized = "Read the second discussion"
+                    send("submit", turn="two", pcm="AAA=", rate=16000)
+                    await wait_for(lambda: events.count("submitted") == 2)
+                    timeout.set()
+                    await wait_for(lambda: "unknown" in events)
+                    recognized = "Read the third discussion"
+                    send("submit", turn="three", pcm="AAA=", rate=16000)
+                    await wait_for(lambda: events.count("submitted") == 3)
+                    self.assertEqual(len(order), 1)
+                    result.set()
+                    await wait_for(lambda: events.count("answer") == 2)
+                    self.assertEqual(order, [
+                        "Read the current discussion",
+                        "Read the second discussion",
+                        "Read the third discussion",
+                    ])
+                    return
                 if scenario == "terminal":
                     await wait_for(lambda: "unknown" in events)
                     recognized = "Actually, read the other discussion"
