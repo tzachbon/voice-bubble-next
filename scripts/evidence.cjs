@@ -87,6 +87,7 @@ function validate(layout, events, trace) {
   const question = ['combined', 'overlap'].includes(layout);
   const fixture = events.find((e) => e.handle);
   const task = trace.find((e) => e.kind === 'submitted');
+  assert.ok(Number.isFinite(task.created) && task.created > 0);
   assert.ok(task.call && task.session && task.turn && task.task);
   assert.ok(trace.some((e) => e.kind === 'speech-accepted' && e.turn === task.turn && e.call === task.call));
   for (const e of trace) {

@@ -14,9 +14,24 @@ from pathlib import Path
 import httpx
 from freefall.audio.local_speech import Model
 from freefall.tasks import TaskStore
-from operator_loop import MODEL, Navigation
+from operator_loop import MODEL, Navigation, check_model
 from verify_models import verify
 from windows_target import Target, bind
+
+
+def independent_question(text):
+    question = re.match(
+        r"^(who|what|where|why|when|how|is|are|was|were|do|does|did|has|have|will|would|can|could)\b",
+        text.strip(),
+        re.IGNORECASE,
+    )
+    context = re.search(
+        r"\b(?:(?:screen|view|discussion|conversation|thread|chat|channel|message|app|window|tab)s?"
+        r"|this|that|here|selected|open|read|click|select|switch|inspect|type|send)\b",
+        text,
+        re.IGNORECASE,
+    )
+    return bool(question and not context)
 
 
 async def converse(client, text):
@@ -38,6 +53,7 @@ async def converse(client, text):
         },
     )
     data = result.raise_for_status().json()
+    await check_model(client)
     if data["model"] != MODEL or data["done_reason"] != "stop":
         raise ValueError("Incomplete reply")
     return data["message"]["content"].strip()
@@ -70,6 +86,10 @@ def load_voice():
     return Kokoro.from_session(engine, str(folder / "voices-v1.0.bin"))
 
 
+async def wait_native(pending):
+    await asyncio.gather(asyncio.shield(pending), return_exceptions=True)
+
+
 async def main():
     store = TaskStore(sys.argv[1], session=uuid.uuid4().hex)
     # Never automatically replay a dispatch following process loss.
@@ -88,13 +108,7 @@ async def main():
     async def warm():
         try:
             emit("warming")
-            tags = (await client.get("/api/tags")).raise_for_status().json()["models"]
-            manifest = json.loads(
-                (Path(__file__).resolve().parents[1] / "models.json").read_text()
-            )
-            pin = manifest["artifacts"][1]["sha256"]
-            if not any(m["name"] == MODEL and m["digest"] == pin for m in tags):
-                raise ValueError("Missing pinned model")
+            await check_model(client, "/api/tags")
             (
                 await client.post(
                     "/api/generate", json={"model": MODEL, "keep_alive": "10m"}
@@ -103,10 +117,6 @@ async def main():
             emit("planner-ready")
             await asr
             emit("asr-ready")
-            engine = await voice
-            emit("voice-ready")
-            await asyncio.to_thread(engine.create, "Ready.", voice="af_heart")
-            emit("ready")
             return True
         except Exception:
             emit(
@@ -114,6 +124,15 @@ async def main():
                 reason="Local model check failed. Check installation in Settings.",
             )
             return False
+
+    async def announce_ready():
+        try:
+            await voice
+        except Exception:
+            emit("error", reason="Voice unavailable. Check the local speech files.")
+            return
+        emit("voice-ready")
+        emit("ready")
 
     current = None
     revisions = {}
@@ -123,6 +142,7 @@ async def main():
     speech_lock = asyncio.Lock()
     recognition_lock = asyncio.Lock()
     generation = 0
+    speech_epoch = 0
     speaking = set()
     bound = None
 
@@ -131,23 +151,32 @@ async def main():
         speaking.add(job)
         job.add_done_callback(speaking.discard)
 
-    async def answer_question(text):
+    async def answer_question(text, epoch):
         try:
             answer = await converse(client, text)
+            if epoch != speech_epoch:
+                return
             emit("dialogue", text=answer)
-            await speak(None, 0, answer)
+            await speak(None, 0, answer, epoch)
         except Exception:
             emit("error", reason="The local companion couldn't answer that question.")
 
-    async def speak(task, rev, text):
+    async def speak(task, rev, text, epoch):
+        def obsolete():
+            return epoch != speech_epoch or (task and revisions.get(task) != rev)
+
         try:
             async with speech_lock:
                 engine = await voice
+                if obsolete():
+                    return
                 key = uuid.uuid4().hex
                 chunks = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
                 emit("synthesizing", task=task, revision=rev, speech=key)
                 for i, chunk in enumerate(chunks):
                     for attempt in range(2):
+                        if obsolete():
+                            return
                         try:
                             samples, rate = await asyncio.to_thread(
                                 engine.create, chunk, voice="af_heart"
@@ -159,7 +188,7 @@ async def main():
                                 raise
                     else:
                         raise ValueError("Silent output")
-                    if task and revisions.get(task) != rev:
+                    if obsolete():
                         return
                     emit(
                         "audio" if task else "dialogue-audio",
@@ -172,7 +201,8 @@ async def main():
                         pcm=base64.b64encode(samples.astype("<f4").tobytes()).decode(),
                     )
         except Exception:
-            emit("silent", task=task, revision=rev)
+            if not obsolete():
+                emit("silent", task=task, revision=rev)
 
     async def execute(task, rev, nav):
         nonlocal current
@@ -189,7 +219,7 @@ async def main():
                     action=nav.action,
                     observation=nav.ring.newest().seq,
                 )
-                schedule(speak(task.id, rev, text))
+                schedule(speak(task.id, rev, text, speech_epoch))
         except asyncio.CancelledError:
             return
         except Exception as error:
@@ -201,6 +231,7 @@ async def main():
                     "No independently",
                     "Selection ",
                     "Target changed",
+                    "Local planner identity",
                 )
             ):
                 reason = str(error)
@@ -209,7 +240,7 @@ async def main():
             if revisions[task.id] == rev:
                 if nav.pending:
                     nav.cancelled.set()
-                    await asyncio.gather(nav.pending, return_exceptions=True)
+                    await wait_native(nav.pending)
                 if revisions[task.id] == rev:
                     targets.pop(task.id).close()
                     store.done(task.id)
@@ -255,7 +286,7 @@ async def main():
         nonlocal current
         await asyncio.gather(run, return_exceptions=True)
         if nav.pending:
-            await asyncio.gather(nav.pending, return_exceptions=True)
+            await wait_native(nav.pending)
             store.log("settled_after_interrupt", str(revisions[key] - 1), key)
             emit("settled", task=key, revision=revisions[key])
         if store.get(key).status == "done":
@@ -324,14 +355,8 @@ async def main():
                 emit("steer", task=key, revision=revisions[key])
                 revise(key, text)
                 return
-            if re.match(
-                r"^(who|what|where|why|when|how)\b", text, re.IGNORECASE
-            ) and not re.search(
-                r"\b(screen|view|conversation|thread|app|window|tab|this|that|here|selected)\b",
-                text,
-                re.IGNORECASE,
-            ):
-                schedule(answer_question(text))
+            if independent_question(text):
+                schedule(answer_question(text, speech_epoch))
                 return
             if not destination:
                 emit(
@@ -362,9 +387,10 @@ async def main():
                 reason="Cannot read the target or transcribe audio. Check local setup.",
             )
 
-    # Load native model libraries before waiting on Windows stdin.
+    # Input can proceed while output weights load. Only synthesis needs the voice.
     if not await warm():
         return
+    ready = asyncio.create_task(announce_ready())
     inputs = set()
     while line := await asyncio.to_thread(sys.stdin.buffer.readline):
         msg = json.loads(line)
@@ -372,29 +398,33 @@ async def main():
         if msg["op"] == "bind":
             bound = None
             try:
-                window = bind(msg["hwnd"], msg["owner"])
-                bound = (window, not msg["hwnd"])
+                capture, bubble = msg.get("capture"), msg.get("bubble")
+                window = bind(msg["hwnd"], msg["owner"], capture, bubble)
+                bound = (window, capture is not None, bubble)
                 emit("target", target=window[0])
             except Exception:
                 emit("error", reason="Focus the target window, then use the shortcut.")
+        elif msg["op"] == "interrupt":
+            speech_epoch += 1
         elif msg["op"] == "end":
             generation += 1
+            # Do not cancel a native inference thread and prematurely release its lock.
+            speech_epoch += 1
             bound = None
             turns.clear()
-            for job in speaking:
-                job.cancel()
             for key in list(targets):
                 revise(key, None)
         elif msg["op"] == "cancel":
             revise(msg["task"], None)
         elif msg["op"] == "repeat":
             revisions.setdefault(msg["task"], msg["revision"])
-            schedule(speak(msg["task"], msg["revision"], msg["text"]))
+            schedule(speak(msg["task"], msg["revision"], msg["text"], speech_epoch))
         elif msg["op"] == "submit" and msg["turn"] not in turns:
             turns.add(msg["turn"])
             work = asyncio.create_task(process_turn(msg, generation, bound))
             inputs.add(work)
             work.add_done_callback(inputs.discard)
+    await ready
     await client.aclose()
     store.close()
 

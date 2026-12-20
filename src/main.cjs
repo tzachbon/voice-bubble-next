@@ -8,6 +8,7 @@ const { Activity } = require('./activity.cjs');
 const { merge } = require('./preferences.cjs');
 const { canRecord } = require('./access.cjs');
 const { startOperator } = require('./operator.cjs');
+const { windowsForeground } = require('./foreground.cjs');
 const activity = new Activity();
 const root =
   app.commandLine.getSwitchValue('user-data-dir') ||
@@ -47,6 +48,7 @@ const start = () =>
   }));
 const snapshot = () => ({ ...activity.snapshot(), preferences: prefs });
 const notify = (kind, data) => {
+  if (kind === 'stopped') active = false;
   if (win && !win.isDestroyed()) win.webContents.send('voice', kind, data);
 };
 function publish() {
@@ -76,6 +78,8 @@ function windowFor(options) {
   return w;
 }
 app.whenReady().then(() => {
+  const capture = process.platform === 'win32' ? windowsForeground() : () => null;
+  let activation;
   let saved;
   const preferences = path.join(root, 'preferences.json');
   try {
@@ -148,6 +152,8 @@ app.whenReady().then(() => {
     return settings.loadFile(file('index.html'));
   });
   handle('call', (on) => {
+    const fromShortcut = activation;
+    activation = undefined;
     if (!on) {
       active = false;
       operator?.end();
@@ -157,13 +163,17 @@ app.whenReady().then(() => {
       throw Error('Voice or computer access is off');
     if (target && !/^[1-9]\d{0,14}$/.test(target)) throw Error('Invalid target');
     if (operator?.closed) operator = null;
-    start().bind(Number(target));
+    const captured = target ? null : fromShortcut ?? null;
+    const bubble = process.platform === 'win32' ? win.getNativeWindowHandle().readUInt32LE() : 0;
+    start().bind(target ? Number(target) : captured?.hwnd || 0, captured, bubble);
     active = true;
     return true;
   });
   handle('release', () => {
     active = false;
+    operator?.interrupt();
   });
+  handle('interrupt', () => operator?.interrupt());
   handle('resize', (height) => {
     if (!Number.isSafeInteger(height) || height < 76 || height > 720) return;
     const bounds = win.getBounds();
@@ -205,6 +215,7 @@ app.whenReady().then(() => {
   });
   if (!app.commandLine.hasSwitch('no-shortcut')) {
     globalShortcut.register(prefs.shortcut, () => {
+      activation = target || active ? null : capture();
       win.showInactive();
       notify('toggle');
     });

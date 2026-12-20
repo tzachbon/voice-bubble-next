@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('companion',{
   onVoice:fn=>ipcRenderer.on('voice',(_e,k,v)=>fn(k,v)),
   call:on=>ipcRenderer.invoke('call',on),
   release:()=>ipcRenderer.invoke('release'),
+  interrupt:()=>ipcRenderer.invoke('interrupt'),
   resize:height=>ipcRenderer.invoke('resize',height),
   utterance:(pcm,rate,id)=>ipcRenderer.invoke('utterance',pcm,rate,id),
   cancel:id=>ipcRenderer.invoke('cancel',id),

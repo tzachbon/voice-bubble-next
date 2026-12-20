@@ -45,7 +45,8 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
   );
   const bindings = new Map();
   const session = randomUUID();
-  let call = null;
+  let call = null,
+    replay = null;
   const submissions = new Set();
   const cancel = (id) => activity.cancel(id, true);
   const debug = process.argv.includes('--trace-operator');
@@ -103,8 +104,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       { mode: 0o600 },
     );
   }
-  let closed = false,
-    ready = false;
+  let closed = false;
   const send = (msg) => {
     if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify({ call, ...msg }) + '\n');
   };
@@ -113,7 +113,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     closed = true;
     for (const id of bindings.keys()) cancel(id);
     publish();
-    notify('error', 'Local operator stopped. Check the runtime and model files.');
+    notify('stopped', 'Local operator stopped. Check the runtime and model files.');
   }
   child.once('error', fail);
   child.once('exit', fail);
@@ -128,7 +128,6 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       return;
     }
     trace(e);
-    if (e.kind === 'ready') ready = true;
     const id = String(e.task),
       revision = e.revision;
     if (e.kind === 'no-dispatch') {
@@ -149,12 +148,20 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       }
       return;
     }
-    if (e.kind !== 'ready' && !(e.kind === 'error' && !e.call) && (!call || e.call !== call)) return;
+    const replaying =
+      replay &&
+      e.call === replay.call &&
+      id === replay.id &&
+      e.revision === replay.revision &&
+      ['synthesizing', 'silent', 'audio'].includes(e.kind);
+    if (replaying && (e.final || e.kind === 'silent')) replay = null;
+    if (!replaying && e.kind !== 'ready' && !(e.kind === 'error' && !e.call) && (!call || e.call !== call))
+      return;
     if (['ready', 'error', 'heard', 'empty', 'dialogue'].includes(e.kind))
       return notify(e.kind, e.text || e.reason);
     const audio = () =>
       notify('audio', {
-        id,
+        id: e.task == null ? null : id,
         revision,
         speech: e.speech,
         final: e.final,
@@ -300,18 +307,19 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       return closed;
     },
     end() {
+      replay = null;
       for (const id of bindings.keys()) cancel(id);
       send({ op: 'end' });
       call = null;
       submissions.clear();
       publish();
     },
-    bind(hwnd) {
-      if (!ready && !hwnd) throw Error('Still loading local models');
+    bind(hwnd, capture, bubble) {
       // Mute only releases the microphone. Resume without rebinding the active call.
       if (call) return;
+      replay = null;
       call = randomUUID();
-      send({ op: 'bind', hwnd, owner: process.pid });
+      send({ op: 'bind', hwnd, capture, bubble, owner: process.pid });
     },
     submit(pcm, rate, steer) {
       const turn = randomUUID();
@@ -335,9 +343,22 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         publish();
       }
     },
+    interrupt() {
+      send({ op: 'interrupt', call: replay?.call || call });
+      replay = null;
+    },
     repeat(id) {
       const t = activity.tasks.get(id);
-      if (t?.result) send({ op: 'repeat', task: Number(id), revision: t.revision, text: t.result });
+      if (closed || !t?.result || t.state !== 'verified') return false;
+      if (!call) replay = { call: randomUUID(), id, revision: t.revision };
+      send({
+        op: 'repeat',
+        call: call || replay.call,
+        task: Number(id),
+        revision: t.revision,
+        text: t.result,
+      });
+      return true;
     },
     close() {
       if (closed) return;

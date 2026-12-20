@@ -19,6 +19,10 @@
     steer;
   const pending = [];
   const authorized = new Set();
+  function controls() {
+    q('.mute').disabled = q('.pause').disabled = !(stream || starting || muted);
+    q('.mute').setAttribute('aria-pressed', String(muted));
+  }
   root.dataset.compact = 'false';
   const slider = q('#sensitivity');
   const history = q('#task-history');
@@ -46,7 +50,8 @@
   };
   slider.oninput();
   q('.sensitivity').hidden = false;
-  function silence() {
+  function silence(interrupt = false) {
+    if (interrupt) api.interrupt();
     authorized.clear();
     root.dataset.speech = 'interrupted';
     pending.length = 0;
@@ -68,7 +73,9 @@
   }
   async function end() {
     steer = null;
+    muted = false;
     release();
+    controls();
     await api.call(false);
   }
   function play() {
@@ -96,6 +103,7 @@
       },
     };
     source.buffer = buffer;
+    root.dataset.speechTask = part.id ?? '';
     source.connect(ctx.destination);
     source.connect(meter);
     meter.connect(ctx.destination);
@@ -121,8 +129,10 @@
       if (final) {
         authorized.delete(speech);
         root.dataset.speech = 'ended';
-        root.dataset.state = 'listening';
-        status('Listening');
+        if (stream) {
+          root.dataset.state = 'listening';
+          status('Listening');
+        } else if (!pending.length) release();
       }
       play();
     }
@@ -137,10 +147,14 @@
   }
   async function begin() {
     if (starting || stream) return;
+    if (ctx) {
+      silence(true);
+      release();
+    }
     const gen = ++generation;
     starting = true;
     muted = false;
-    q('.mute').setAttribute('aria-pressed', 'false');
+    controls();
     status('Connecting');
     try {
       await api.call(true);
@@ -172,7 +186,7 @@
           speech += samples.length;
           quiet = 0;
           if (speech > rate * 0.13) {
-            silence();
+            silence(speech - samples.length <= rate * 0.13);
             root.dataset.state = 'user';
             status('Listening');
           }
@@ -208,42 +222,51 @@
       if (generation === gen) starting = false;
     }
   }
-  orb.onclick = () => (stream || starting ? end() : begin());
-  q('.mute').disabled = q('.pause').disabled = false;
+  orb.onclick = () => (stream || starting || muted ? end() : begin());
+  controls();
   q('.mute').title = 'Mute and release microphone';
   q('.mute').onclick = () => {
-    if (muted || (!stream && !starting)) {
-      begin();
-      return;
-    }
+    if (muted) return begin();
+    if (!stream && !starting) return;
     muted = true;
     release();
     api.release();
-    q('.mute').setAttribute('aria-pressed', 'true');
+    controls();
     status('Muted');
   };
   q('.pause').title = 'Pause and stop tasks';
-  q('.pause').onclick = orb.onclick;
+  q('.pause').onclick = () => (stream || starting || muted ? end() : undefined);
   q('.close').hidden = false;
   q('.close').onclick = end;
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') end();
   });
   window.addEventListener('pagehide', release);
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const { command, task } = e.target.dataset;
     if (command === 'steer') {
-      silence();
+      silence(true);
       steer = task;
       status('Listening for a correction');
     }
     if (command === 'cancel') {
-      silence();
+      silence(true);
       api.cancel(task);
     }
     if (command === 'repeat') {
-      silence();
-      api.repeat(task);
+      if (muted) return status('Unmute to replay');
+      silence(true);
+      const gen = generation;
+      try {
+        ctx ??= new AudioContext();
+        await ctx.resume();
+        if (gen !== generation) return;
+        if (!(await api.repeat(task))) throw Error('Unavailable');
+      } catch {
+        if (gen !== generation) return;
+        if (!stream) release();
+        status('Replay unavailable. The card is still available.');
+      }
     }
   });
   api.onVoice((kind, data) => {
@@ -252,6 +275,15 @@
       if (!stream && !starting && !muted) status('Ready to talk');
     }
     if (kind === 'toggle') return orb.onclick();
+    if (kind === 'stopped') {
+      muted = false;
+      steer = null;
+      release();
+      controls();
+      root.dataset.ready = 'false';
+      root.dataset.state = 'error';
+      return status(data);
+    }
     if (kind === 'interrupt') return silence();
     if (kind === 'error') {
       root.dataset.state = 'error';

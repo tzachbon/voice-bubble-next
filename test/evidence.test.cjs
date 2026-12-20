@@ -52,6 +52,7 @@ function example() {
     target: '7',
     revision: 0,
     pid: 9,
+    created: 123,
     ...e,
   }));
   return { events, trace };
@@ -61,6 +62,7 @@ test('evidence rejects failed runs, unrelated speech, stale tasks and late dialo
   const { events, trace } = example();
   validate('overlap', events, trace);
   for (const change of [
+    ({ trace }) => trace.forEach((e) => delete e.created),
     ({ events }) => events.find((e) => e.turns).turns.pop(),
     ({ events }) => (events.find((e) => e.turns).turns[1].start = 47),
     ({ trace }) => (trace.find((e) => e.kind === 'submitted').at = 115),

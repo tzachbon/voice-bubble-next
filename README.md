@@ -17,7 +17,9 @@ npm run test:ui
 npm start
 ```
 
-Wait for readiness, focus a disposable app and press Ctrl+Shift+Space. The shortcut starts or ends a call. On Windows, UI Automation must expose a uniquely named tab or list item in an accessible navigation group. The companion binds the window, process and process creation time for the call. It skips passwords, offscreen elements and text entry fields. Use the task history to change direction or stop. Mute releases the microphone. **End the call** to stop work. Settings contains the guides preference and a prototype onboarding flow. Permission readiness and the other access toggles are incomplete.
+Focus a disposable app and press Ctrl+Shift+Space. The shortcut captures the foreground window immediately and starts or ends a call. Clicking the orb alone starts a conversation without choosing a desktop target. On Windows, UI Automation must expose a uniquely named tab or list item in an accessible navigation group. The companion binds the window, process and process creation time for the call. It skips passwords, offscreen elements and text entry fields. A change of focus outside the target and bubble prevents selection. Each planner response is checked against the local server's loaded model digest before use. This assumes a trusted local server.
+
+Use the task history to change direction or stop. Mute releases the microphone. **End the call** to stop work. Speak again on a retained result plays it without reopening the microphone after the call. While muted, unmute first or end the call. Settings contains the guides preference and a prototype onboarding flow. Permission readiness and the other access toggles are incomplete.
 
 The application keeps the Freefall database in its local profile. It contains spoken goals, corrections and action history. Debug timing events are opt-in with `--trace-operator`. There is no automatic upload or retention manager. Keep the entire profile private.
 
@@ -34,6 +36,8 @@ npm run probe -- combined
 npm run probe -- drop
 npm run probe -- lost
 npm run probe -- stop
+$env:VBN_REPLAY = '1'
+try { npm run probe -- tabs } finally { Remove-Item Env:VBN_REPLAY }
 ```
 
 The private installer creates a hashed ZIP and extracts it to a unique per-user directory. It registers no shortcut, service or startup item. To remove it, close the preview and remove only that installation directory. The inference server remains a prerequisite. Public CI packages the preview shell without the private runtime. Do not redistribute the development archive.

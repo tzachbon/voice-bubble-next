@@ -1,5 +1,7 @@
 # Redistribution inventory v1
 
+Windows foreground capture uses Koffi 3.5.1 (MIT, copyright 2026 Niels Martignène). The package includes its license. Only the host reads window identity at activation.
+
 New source in this repository is MIT. The owner explicitly authorized MIT publication of the selected hosted bubble and orb source on 2026-12-20. No server code, legacy profile, recordings or model weights are included.
 
 Development dependencies: Electron 45.8.2 (MIT, with Chromium and other third-party notices in its distribution), electron-builder 26.18.0 (MIT), esbuild 0.28.2 (MIT). Preserve dependency notices when packaging.

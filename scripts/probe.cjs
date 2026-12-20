@@ -127,6 +127,36 @@ async function trial(layout) {
     assert.ok(end.release);
     const answers = trace.filter((e) => e.kind === 'answer');
     assert.equal(answers.length, 1);
+    const transcribe = (file) =>
+      execFileSync(
+        path.resolve('artifacts/runtime/Scripts/python.exe'),
+        [
+          '-c',
+          "from freefall.audio.local_speech import Model; import sys, pathlib; print(Model('whisper:small').transcribe(pathlib.Path(sys.argv[1]).read_bytes(), int(sys.argv[2])))",
+          path.join(dir, file),
+          String(end.rate),
+        ],
+        {
+          windowsHide: true,
+          encoding: 'utf8',
+          timeout: 45000,
+          env: {
+            ...process.env,
+            PYTHONPATH: path.resolve('artifacts/freefall/src'),
+            FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
+          },
+        },
+      );
+    if (process.env.VBN_REPLAY === '1') {
+      const replay = trace.filter((e) => e.kind === 'audio' && e.call !== answers[0].call);
+      assert.ok(replay.length && replay.every((e) => e.call && e.task === answers[0].task));
+      assert.equal(replay.filter((e) => e.final).length, 1);
+      const spoken = transcribe('output.pcm').trim();
+      assert.ok(spoken);
+      assert.equal(transcribe('replay.pcm').trim(), spoken);
+      events.push({ replayed: spoken });
+      return;
+    }
     const audio = trace.filter((e) => e.kind === 'audio' && e.task === answers[0].task);
     assert.equal(audio.filter((e) => e.final).length, 1);
     assert.deepEqual(
@@ -165,29 +195,9 @@ async function trial(layout) {
     assert.equal(end.card, events.find((e) => e.index === (redirect ? 2 : 1)).body);
     assert.equal(end.copied, end.card);
     assert.ok(end.voiced > 1000);
-    const transcribe = (file) =>
-      execFileSync(
-        path.resolve('artifacts/runtime/Scripts/python.exe'),
-        [
-          '-c',
-          "from freefall.audio.local_speech import Model; import sys, pathlib; print(Model('whisper:small').transcribe(pathlib.Path(sys.argv[1]).read_bytes(), int(sys.argv[2])))",
-          path.join(dir, file),
-          String(end.rate),
-        ],
-        {
-          windowsHide: true,
-          encoding: 'utf8',
-          timeout: 45000,
-          env: {
-            ...process.env,
-            PYTHONPATH: path.resolve('artifacts/freefall/src'),
-            FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
-          },
-        },
-      );
     const transcript = transcribe('output.pcm').trim();
     const output = readFileSync(path.join(dir, 'output.pcm'));
-    const offset = end.blocks.filter((b) => b.at < answers[0].at).at(-1)?.end || 0;
+    const offset = end.blocks.filter((b) => !b.finding).at(-1)?.end || 0;
     writeFileSync(path.join(dir, 'finding.pcm'), output.subarray(offset * 2));
     const finding = offset ? transcribe('finding.pcm').trim() : transcript;
     let early;

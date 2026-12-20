@@ -52,20 +52,22 @@ const exe = process.env.VBN_EXE;
         };
         AudioBufferSourceNode.prototype.connect=function(dest,...rest){
           if(dest===this.context.destination){
+            // Capture the source's identity now. The card can appear mid-reply.
+            const finding=!!document.querySelector('.bubble').dataset.speechTask;
             const tap=this.context.createScriptProcessor(2048,1,1);
             tap.onaudioprocess=e=>{
               const samples=e.inputBuffer.getChannelData(0);
               e.outputBuffer.getChannelData(0).set(samples);
               if(samples.some(x=>Math.abs(x)>.001)){
-                blocks.push({at:Date.now(),end:output.length+samples.length});
+                blocks.push({at:Date.now(),end:output.length+samples.length,finding});
                 window.firstOutput??=Date.now();
-                if(!document.querySelector('.result').hidden)window.firstFinding??=Date.now();
+                if(finding)window.firstFinding??=Date.now();
                 output.push(...samples);
               }
             };
             tap.connect(dest);
             this.addEventListener('ended',()=>{
-              if(this.buffer && window.document.querySelector('.result').hidden===false){
+              if(finding && this.buffer){
                 window.outputRate=this.context.sampleRate;
               }
             });
@@ -132,6 +134,33 @@ const exe = process.env.VBN_EXE;
               document.querySelector('.mute').click();
               return micWasLive&&!mic.active;
             })()`);
+          if (process.env.VBN_REPLAY === '1') {
+            await evaluate(`(async()=>{
+              window.previousMic=mic;
+              document.querySelector('.close').click();
+              window.output=[];
+              window.outputRate=null;
+              document.querySelector('.details').click();
+              document.querySelector('[data-command=repeat]').click();
+            })()`);
+            await page.waitForFunction(
+              () =>
+                outputRate &&
+                output.length > outputRate &&
+                document.querySelector('.status span').textContent === 'Tap to talk',
+              null,
+              { timeout: 25000 },
+            );
+            const replay = await evaluate('({samples:output, micClosed:mic===previousMic&&!mic.active})');
+            if (!replay.micClosed) throw Error('Replay opened the microphone');
+            fs.writeFileSync(
+              path.join(dir, 'replay.pcm'),
+              Buffer.from(
+                Int16Array.from(replay.samples, (x) => Math.round(32767 * Math.max(-1, Math.min(1, x))))
+                  .buffer,
+              ),
+            );
+          }
           console.log(
             'OBS ' +
               JSON.stringify({

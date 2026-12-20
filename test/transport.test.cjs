@@ -32,8 +32,29 @@ function transport(t) {
       JSON.stringify({ kind, call, turn, target: '7', pid: 42, created: 1, task: 1, revision: 0, ...data }) +
         '\n',
     );
-  return { api, activity, event, notifications, writes };
+  return { api, activity, event, notifications, writes, child };
 }
+test('fatal worker loss signals mic release exactly once', (t) => {
+  const { child, notifications } = transport(t);
+  child.emit('exit', 1);
+  child.emit('exit', 1);
+  assert.deepEqual(notifications, ['stopped']);
+});
+test('replay outside the call authorizes only the selected result', (t) => {
+  const { api, activity, event, notifications, writes } = transport(t);
+  event('submitted', { title: 'Fixture' });
+  Object.assign(activity.tasks.get('1'), { state: 'verified', result: 'Facts' });
+  api.end();
+  assert.equal(api.repeat('1'), true);
+  const replay = writes.at(-1);
+  assert.ok(replay.call && replay.call !== writes[0].call);
+  event('audio', { pcm: 'AA==' });
+  event('audio', { call: replay.call, task: 2, pcm: 'AA==' });
+  event('audio', { call: replay.call, pcm: 'AA==', final: true });
+  event('audio', { call: replay.call, pcm: 'AA==' });
+  assert.deepEqual(notifications, ['audio']);
+  assert.equal(writes.filter((m) => m.op === 'bind').length, 1);
+});
 test('a retired call cannot create tasks or forward late speech on reopen', (t) => {
   const { api, event, activity, notifications } = transport(t);
   api.end();

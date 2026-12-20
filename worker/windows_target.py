@@ -37,11 +37,24 @@ def identity(hwnd):
         proc.Close()
 
 
-def bind(hwnd, owner):
-    bound = identity(hwnd or win32gui.GetForegroundWindow())
+def bind(hwnd, owner, capture=None, bubble=None):
+    if not hwnd:
+        raise ValueError("No target at activation")
+    bound = identity(hwnd)
     if bound[1] == owner:
         raise ValueError("Focus the intended target before calling")
+    if capture is not None and (
+        capture["pid"] != bound[1]
+        or bound[2] * 1000 > capture["at"] + 1
+        or not still_focused(hwnd, bubble)
+    ):
+        raise ValueError("Window changed after activation")
     return bound
+
+
+def still_focused(hwnd, bubble):
+    active = win32gui.GetForegroundWindow()
+    return active == hwnd or bool(bubble and active == bubble)
 
 
 def uncovered(hwnd, bounds, rect):
@@ -65,10 +78,16 @@ def uncovered(hwnd, bounds, rect):
 
 
 def inspect(
-    bound, expected=None, number=None, cancelled=None, mark=None, foreground=False
+    bound,
+    expected=None,
+    number=None,
+    cancelled=None,
+    mark=None,
+    foreground=False,
+    bubble=None,
 ):
     hwnd, pid, _ = bound
-    if identity(hwnd) != bound:
+    if identity(hwnd) != bound or (foreground and not still_focused(hwnd, bubble)):
         raise ValueError("Window identity changed")
     root = ui.ControlFromHandle(hwnd)
     box = root.BoundingRectangle
@@ -165,9 +184,10 @@ def inspect(
             if uncovered(hwnd, bounds, rect):
                 mark(bounds, rect)
         if (
-            (foreground and win32gui.GetForegroundWindow() != hwnd)
+            pattern.IsSelected
+            or identity(hwnd) != bound
+            or (foreground and not still_focused(hwnd, bubble))
             or cancelled.is_set()
-            or pattern.IsSelected
         ):
             raise ValueError("Obsolete or already selected control")
         pattern.Select(waitTime=0)
@@ -175,21 +195,24 @@ def inspect(
 
 
 class Target:
-    def __init__(self, bound, foreground=True):
+    def __init__(self, bound, foreground=True, bubble=None):
         if identity(bound[0]) != bound:
             raise ValueError("Window identity changed")
         self.bound = bound
         self.foreground = foreground
+        self.bubble = bubble
         self.pool = ThreadPoolExecutor(
             max_workers=1, initializer=ui.InitializeUIAutomationInCurrentThread
         )
 
     async def read(self, *args):
-        if args and self.foreground and win32gui.GetForegroundWindow() != self.bound[0]:
+        if self.foreground and not still_focused(self.bound[0], self.bubble):
             raise ValueError("Target changed before dispatch")
         from functools import partial
 
-        work = partial(inspect, self.bound, *args, foreground=self.foreground)
+        work = partial(
+            inspect, self.bound, *args, foreground=self.foreground, bubble=self.bubble
+        )
         return await asyncio.get_running_loop().run_in_executor(self.pool, work)
 
     def close(self):

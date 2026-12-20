@@ -1,15 +1,42 @@
 """Run against the pinned Windows runtime, with no access to any live windows."""
 
+import asyncio
+import json
+import queue
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import companion
 import windows_target as windows
-from operator_loop import Navigation
+from operator_loop import MODEL, Navigation, Planner
 
 
 class Guards(unittest.TestCase):
+    def test_shortcut_capture_cannot_follow_an_unrelated_window(self):
+        with (
+            patch.object(windows.win32gui, "GetForegroundWindow", return_value=8),
+            patch.object(windows, "identity", return_value=(7, 22, 123)),
+        ):
+            with self.assertRaises(ValueError):
+                windows.bind(7, 12, {"pid": 22, "at": 124000}, 9)
+            with self.assertRaises(ValueError):
+                windows.bind(0, 12)
+
+    def test_only_the_exact_bubble_can_hold_focus_during_target_work(self):
+        with (
+            patch.object(windows.win32gui, "GetForegroundWindow", return_value=9),
+            patch.object(windows, "identity", return_value=(7, 22, 123)),
+        ):
+            self.assertEqual(
+                windows.bind(7, 12, {"pid": 22, "at": 124000}, 9), (7, 22, 123)
+            )
+            for capture in ({"pid": 44, "at": 124000}, {"pid": 22, "at": 120000}):
+                with self.assertRaises(ValueError):
+                    windows.bind(7, 12, capture, 9)
+
     def test_suppress_obscured_or_moved_guides(self):
         with (
             patch.object(windows.win32gui, "GetForegroundWindow", return_value=7),
@@ -86,7 +113,146 @@ class Guards(unittest.TestCase):
             stop.set()
             with self.assertRaises(ValueError):
                 windows.inspect(bound, old, 1, stop)
+
+            class Pattern:
+                @property
+                def IsSelected(self):
+                    stop.set()
+                    return False
+
+                def Select(self, **kw):
+                    selected.append("late")
+
+            stop.clear()
+            patterns = iter([row.GetSelectionItemPattern(), Pattern()])
+            row.GetSelectionItemPattern = lambda: next(patterns)
+            with self.assertRaises(ValueError):
+                windows.inspect(bound, old, 1, stop)
             self.assertFalse(selected)
+
+    def test_independent_question_keeps_discussion_goals_on_desktop(self):
+        for text in (
+            "What changed in the discussion?",
+            "What changed in the conversations?",
+            "What is in the other threads?",
+            "Can you open the app?",
+        ):
+            self.assertFalse(companion.independent_question(text), text)
+        for text in (
+            "Is Paris the capital of France?",
+            "What is the capital of France?",
+        ):
+            self.assertTrue(companion.independent_question(text), text)
+
+
+class VoiceWorker(unittest.IsolatedAsyncioTestCase):
+    async def test_planner_rejects_reassigned_model_before_dispatch(self):
+        client = unittest.mock.AsyncMock()
+        reply = unittest.mock.Mock()
+        reply.raise_for_status.return_value.json.return_value = {
+            "model": MODEL,
+            "done": True,
+            "done_reason": "stop",
+            "eval_count": 4,
+            "message": {"content": "press #2"},
+        }
+        client.post.return_value = reply
+        loaded = unittest.mock.Mock()
+        loaded.raise_for_status.return_value.json.return_value = {
+            "models": [{"name": MODEL, "digest": "changed"}],
+        }
+        client.get.return_value = loaded
+        planner = Planner(client, lambda *a, **kw: None)
+        with self.assertRaises(ValueError):
+            await anext(
+                planner.stream(
+                    [SimpleNamespace(content="Inspect")],
+                    images=[SimpleNamespace(meta={}, seq=1)],
+                    max_tokens=30,
+                )
+            )
+
+    async def test_native_cleanup_is_not_cancelled_with_its_waiter(self):
+        gate = asyncio.Event()
+        native = asyncio.create_task(gate.wait())
+        waiter = asyncio.create_task(companion.wait_native(native))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        self.assertFalse(native.done())
+        gate.set()
+        self.assertTrue(await native)
+
+    async def test_input_before_synthesis_and_interruption_between_sentences(self):
+        import numpy as np
+
+        inbox, events = queue.Queue(), []
+        release, started = threading.Event(), threading.Event()
+        generated = []
+
+        def create(text, **kw):
+            generated.append(text)
+            started.set()
+            release.wait(timeout=4)
+            return np.ones(64), 24000
+
+        async def wait_for(predicate):
+            async with asyncio.timeout(2):
+                while not predicate():
+                    await asyncio.sleep(0.01)
+
+        def send(op, **kw):
+            inbox.put(json.dumps(dict(op=op, call="call", **kw)).encode())
+
+        pin = json.loads(
+            (Path(companion.__file__).parent.parent / "models.json").read_text()
+        )["artifacts"][1]
+        client = unittest.mock.AsyncMock()
+        response = unittest.mock.Mock()
+        response.raise_for_status.return_value.json.return_value = {
+            "models": [{"name": pin["name"], "digest": pin["sha256"]}]
+        }
+        client.get.return_value = client.post.return_value = response
+        with (
+            patch.object(companion, "verify"),
+            patch.object(
+                companion,
+                "Model",
+                return_value=SimpleNamespace(transcribe=lambda *_: ""),
+            ),
+            patch.object(
+                companion, "load_voice", return_value=SimpleNamespace(create=create)
+            ),
+            patch.object(companion.httpx, "AsyncClient", return_value=client),
+            patch.object(companion.sys, "argv", ["worker", ":memory:"]),
+            patch.object(
+                companion.sys,
+                "stdin",
+                SimpleNamespace(buffer=SimpleNamespace(readline=inbox.get)),
+            ),
+            patch.object(
+                companion, "emit", side_effect=lambda kind, **kw: events.append(kind)
+            ),
+        ):
+            job = asyncio.create_task(companion.main())
+            try:
+                send("submit", turn="one", pcm="AAA=", rate=16000)
+                await wait_for(lambda: "empty" in events or started.is_set())
+                self.assertIn("empty", events)
+                send("repeat", task=1, revision=0, text="First. Obsolete.")
+                await wait_for(started.is_set)
+                send("interrupt")
+                send("submit", turn="two", pcm="AAA=", rate=16000)
+                await wait_for(lambda: events.count("empty") == 2)
+                send("repeat", task=1, revision=0, text="Next.")
+                release.set()
+                await wait_for(lambda: "Next." in generated and "audio" in events)
+                self.assertEqual(generated, ["First.", "Next."])
+                self.assertEqual(events.count("audio"), 1)
+            finally:
+                release.set()
+                inbox.put(b"")
+                await job
 
 
 class Readback(unittest.IsolatedAsyncioTestCase):
