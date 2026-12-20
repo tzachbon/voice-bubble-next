@@ -5,15 +5,51 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+function hashes(dir) {
+  const files = ['observer.json', 'profile/operator.jsonl', 'build.json', 'output.pcm', 'card.png'];
+  const layout = JSON.parse(fs.readFileSync(path.join(dir, 'build.json'), 'utf8')).layout;
+  if (['combined', 'overlap'].includes(layout)) files.push('early.pcm');
+  return Object.fromEntries(
+    files.map((file) => [
+      file,
+      crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(path.join(dir, file)))
+        .digest('hex'),
+    ]),
+  );
+}
+function complete(dir) {
+  fs.writeFileSync(path.join(dir, 'success.json'), JSON.stringify(hashes(dir)), { flag: 'wx' });
+}
 function read(dir) {
+  const success = JSON.parse(fs.readFileSync(path.join(dir, 'success.json'), 'utf8'));
+  assert.deepEqual(success, hashes(dir));
+  const { layout } = JSON.parse(fs.readFileSync(path.join(dir, 'build.json'), 'utf8'));
   const events = JSON.parse(fs.readFileSync(path.join(dir, 'observer.json'), 'utf8'));
   const trace = fs
     .readFileSync(path.join(dir, 'profile/operator.jsonl'), 'utf8')
     .trim()
     .split('\n')
     .map(JSON.parse);
+  return validate(layout, events, trace);
+}
+
+function validate(layout, events, trace) {
+  assert.ok(['tabs', 'list', 'combined', 'steer', 'overlap', 'drop'].includes(layout));
+  const redirected = ['combined', 'steer'].includes(layout);
+  const question = ['combined', 'overlap'].includes(layout);
   const fixture = events.find((e) => e.handle);
   const task = trace.find((e) => e.kind === 'submitted');
+  assert.ok(task.call && task.session && task.turn && task.task);
+  assert.ok(trace.some((e) => e.kind === 'speech-accepted' && e.turn === task.turn && e.call === task.call));
+  for (const e of trace) {
+    if (e.task != null) assert.equal(e.task, task.task);
+    if (e.task != null || e.kind === 'dialogue-audio') {
+      assert.equal(e.call, task.call);
+      assert.equal(e.session, task.session);
+    }
+  }
   assert.equal(task.pid, fixture.pid);
   assert.equal(Number(task.target), fixture.handle);
   assert.equal(trace.filter((e) => e.kind === 'submitted').length, 1);
@@ -21,6 +57,11 @@ function read(dir) {
   assert.ok(trace.some((e) => e.kind === 'decision' && e.command === 'press' && e.tokens > 0));
   assert.ok(!trace.some((e) => e.kind === 'geometry'));
   const visible = events.filter((e) => Number.isInteger(e.index));
+  assert.deepEqual(
+    visible.map((e) => e.index),
+    redirected ? [0, 1, 2] : [0, 1],
+  );
+  assert.equal(trace.filter((e) => e.kind === 'dispatch').length, visible.length - 1);
   const result = events.find((e) => e.card);
   assert.equal(visible[0].index, 0);
   assert.equal(result.card, visible.at(-1).body);
@@ -29,20 +70,49 @@ function read(dir) {
   const verified = trace.filter((e) => e.kind === 'answer');
   assert.equal(verified.length, 1);
   const answer = verified[0];
+  assert.equal(answer.revision, redirected ? 1 : 0);
+  assert.ok(answer.action && answer.target === task.target);
   const observed = trace.find(
     (e) => e.kind === 'readback' && e.match && e.task === answer.task && e.revision === answer.revision,
   );
   assert.ok(observed && observed.at <= answer.at && answer.at <= result.finding);
   assert.ok(
+    observed.action === answer.action &&
+      observed.observation === answer.observation &&
+      observed.target === task.target,
+  );
+  assert.ok(
+    trace.some(
+      (e) =>
+        e.kind === 'dispatch' &&
+        e.action === answer.action &&
+        e.target === task.target &&
+        e.revision === answer.revision,
+    ),
+  );
+  assert.ok(
     trace.filter((e) => e.kind === 'audio').every((e) => e.revision === answer.revision && e.at >= answer.at),
   );
   assert.equal(trace.filter((e) => e.kind === 'audio' && e.final).length, 1);
-  assert.ok(events.find((e) => e.transcript)?.transcript);
-  return { trace, visible, result, task, answer, observed };
+  const { transcript, early } = events.find((e) => e.transcript);
+  const alex = ['tabs', 'overlap', 'drop'].includes(layout);
+  assert.match(transcript, alex ? /Alex.*Thursday.*(?:forty dollars|\$40)/is : /Mira.*Sunday.*noon/is);
+  assert.doesNotMatch(transcript, alex ? /Mira|Sunday/i : /Alex|Thursday/i);
+  assert.equal(transcript.match(alex ? /Thursday/gi : /Sunday/gi)?.length, 1);
+  if (question) {
+    const reply = trace.find((e) => e.kind === 'dialogue-audio');
+    assert.match(early, /\bParis\b/i);
+    assert.ok(
+      reply.at >= result.turns.at(-1).end && reply.at <= result.first && result.first < visible[1].at,
+    );
+    assert.ok(visible[1].at < answer.at);
+  }
+  if (layout === 'drop') assert.equal(result.dropped, true);
+  return { trace, visible, result, task, answer, observed, transcript, layout };
 }
 
 function project(dir) {
-  const { trace, visible, result, task, answer, observed } = read(dir);
+  const { trace, visible, result, task, answer, observed, transcript, layout } = read(dir);
   const projection = {};
   const chronology = (entries) => entries.sort((a, b) => a[0] - b[0]).map((e) => e[1]);
   const steering = trace.find((e) => e.kind === 'steer');
@@ -91,6 +161,13 @@ function project(dir) {
       ]),
     };
   }
+  if (layout === 'drop')
+    projection['18'] = {
+      msVoiced: result.voiced,
+      answerCount: transcript.match(/Thursday/gi).length,
+      inspections: visible.length - 1,
+      audioText: transcript,
+    };
   return projection;
 }
 
@@ -113,4 +190,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { project };
+module.exports = { project, validate, complete };

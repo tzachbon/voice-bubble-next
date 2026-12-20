@@ -50,12 +50,7 @@
     authorized.clear();
     root.dataset.speech = 'interrupted';
     pending.length = 0;
-    if (output) {
-      output.onended = null;
-      output.stop();
-      output.disconnect();
-      output = null;
-    }
+    output?.dispose();
   }
   function release() {
     generation++;
@@ -77,17 +72,51 @@
   }
   function play() {
     if (!ctx || output || !pending.length || muted) return;
-    const { rate, pcm, final, speech } = pending.shift();
+    const part = pending.shift();
+    const { rate, pcm, final, speech } = part;
     const samples = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
     const buffer = ctx.createBuffer(1, samples.length, rate);
     buffer.copyToChannel(samples, 0);
-    output = ctx.createBufferSource();
-    output.buffer = buffer;
-    output.connect(ctx.destination);
+    const source = ctx.createBufferSource();
+    const meter = ctx.createScriptProcessor(1024, 1, 1);
+    let voiced = false;
+    const watchdog = setTimeout(() => {
+      if (output?.source === source && !voiced) finish();
+    }, 1200);
+    output = {
+      source,
+      dispose() {
+        clearTimeout(watchdog);
+        source.onended = null;
+        source.disconnect();
+        meter.disconnect();
+        meter.onaudioprocess = null;
+        output = null;
+      },
+    };
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.connect(meter);
+    meter.connect(ctx.destination);
+    meter.onaudioprocess = (e) => {
+      if (e.inputBuffer.getChannelData(0).some((x) => Math.abs(x) > 0.001)) {
+        voiced = true;
+        clearTimeout(watchdog);
+      }
+    };
     root.dataset.speech = 'playing';
-    output.onended = () => {
-      output.disconnect();
-      output = null;
+    function finish() {
+      if (output?.source !== source) return;
+      output.dispose();
+      if (!voiced) {
+        if (!part.retried && authorized.has(speech)) pending.unshift({ ...part, retried: true });
+        else {
+          silence();
+          root.dataset.state = 'error';
+          return status('No output audio. The card is still available.');
+        }
+        return play();
+      }
       if (final) {
         authorized.delete(speech);
         root.dataset.speech = 'ended';
@@ -95,10 +124,15 @@
         status('Listening');
       }
       play();
-    };
+    }
+    source.onended = finish;
     root.dataset.state = 'speaking';
     status('Speaking');
-    output.start();
+    try {
+      source.start();
+    } catch {
+      finish();
+    }
   }
   async function begin() {
     if (starting || stream) return;

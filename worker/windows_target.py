@@ -64,7 +64,9 @@ def uncovered(hwnd, bounds, rect):
         return False
 
 
-def inspect(bound, expected=None, number=None, cancelled=None, mark=None):
+def inspect(
+    bound, expected=None, number=None, cancelled=None, mark=None, foreground=False
+):
     hwnd, pid, _ = bound
     if identity(hwnd) != bound:
         raise ValueError("Window identity changed")
@@ -107,6 +109,11 @@ def inspect(bound, expected=None, number=None, cancelled=None, mark=None):
                     )
                     or not item.IsEnabled
                     or not item.Name
+                    or re.match(
+                        r"^(delete|send|remove|buy|submit|erase|pay|confirm|install|post|publish|share|run|execute|sign out|shut down)\b",
+                        item.Name.strip(),
+                        re.IGNORECASE,
+                    )
                 ):
                     continue
                 n = len(controls) + 1
@@ -157,18 +164,22 @@ def inspect(bound, expected=None, number=None, cancelled=None, mark=None):
             bounds = (box.left, box.top, box.right, box.bottom)
             if uncovered(hwnd, bounds, rect):
                 mark(bounds, rect)
-        if cancelled.is_set() or pattern.IsSelected:
+        if (
+            (foreground and win32gui.GetForegroundWindow() != hwnd)
+            or cancelled.is_set()
+            or pattern.IsSelected
+        ):
             raise ValueError("Obsolete or already selected control")
         pattern.Select(waitTime=0)
     return view
 
 
 class Target:
-    def __init__(self, bound):
+    def __init__(self, bound, foreground=True):
         if identity(bound[0]) != bound:
             raise ValueError("Window identity changed")
         self.bound = bound
-        self.foreground = win32gui.GetForegroundWindow() == bound[0]
+        self.foreground = foreground
         self.pool = ThreadPoolExecutor(
             max_workers=1, initializer=ui.InitializeUIAutomationInCurrentThread
         )
@@ -176,9 +187,10 @@ class Target:
     async def read(self, *args):
         if args and self.foreground and win32gui.GetForegroundWindow() != self.bound[0]:
             raise ValueError("Target changed before dispatch")
-        return await asyncio.get_running_loop().run_in_executor(
-            self.pool, inspect, self.bound, *args
-        )
+        from functools import partial
+
+        work = partial(inspect, self.bound, *args, foreground=self.foreground)
+        return await asyncio.get_running_loop().run_in_executor(self.pool, work)
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)

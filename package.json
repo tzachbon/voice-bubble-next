@@ -15,10 +15,10 @@
     "prestart": "npm run build:orb",
     "pretest:ui": "npm run build:orb",
     "predist": "npm run build:orb",
-    "test:worker": "powershell.exe -NoProfile -File scripts/test-worker.ps1",
-    "install:preview": "powershell.exe -NoProfile -File scripts/package-local.ps1",
+    "test:worker": "pwsh.exe -NoProfile -File scripts/test-worker.ps1",
+    "install:preview": "pwsh.exe -NoProfile -File scripts/package-local.ps1",
     "probe": "node scripts/probe.cjs",
-    "setup:win": "powershell.exe -NoProfile -File scripts/setup-win.ps1"
+    "setup:win": "pwsh.exe -NoProfile -File scripts/setup-win.ps1"
   },
   "devDependencies": {
     "electron": "45.8.2",

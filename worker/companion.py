@@ -8,6 +8,7 @@ import re
 import sys
 import time
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 
 import httpx
@@ -42,8 +43,16 @@ async def converse(client, text):
     return data["message"]["content"].strip()
 
 
+call_id = ContextVar("call_id", default=None)
+
+
 def emit(kind, **data):
-    print(json.dumps(dict(kind=kind, at=round(time.time() * 1000), **data)), flush=True)
+    print(
+        json.dumps(
+            dict(kind=kind, call=call_id.get(), at=round(time.time() * 1000), **data)
+        ),
+        flush=True,
+    )
 
 
 def load_voice():
@@ -109,6 +118,7 @@ async def main():
     current = None
     revisions = {}
     targets = {}
+    calls = {}
     turns = set()
     speech_lock = asyncio.Lock()
     recognition_lock = asyncio.Lock()
@@ -173,7 +183,12 @@ async def main():
             async with asyncio.timeout(80):
                 text = await nav.run(goal, store, client)
             if revisions[task.id] == rev:
-                nav.event("answer", text=text)
+                nav.event(
+                    "answer",
+                    text=text,
+                    action=nav.action,
+                    observation=nav.ring.newest().seq,
+                )
                 schedule(speak(task.id, rev, text))
         except asyncio.CancelledError:
             return
@@ -212,16 +227,29 @@ async def main():
                 return
             task = store.activate(queue[0].id)
         rev = revisions[task.id]
+        hwnd, pid, created = targets[task.id].bound
 
         def event(kind, **kw):
             if revisions[task.id] == rev:
-                emit(kind, task=task.id, revision=rev, **kw)
+                emit(
+                    kind,
+                    task=task.id,
+                    revision=rev,
+                    target=str(hwnd),
+                    pid=pid,
+                    created=created,
+                    **kw,
+                )
 
         def log(kind, body):
             store.log(kind, json.dumps([rev, body]), task.id)
 
         nav = Navigation(targets[task.id], event, log)
-        current = (task.id, nav, asyncio.create_task(execute(task, rev, nav)))
+        token = call_id.set(calls[task.id])
+        try:
+            current = (task.id, nav, asyncio.create_task(execute(task, rev, nav)))
+        finally:
+            call_id.reset(token)
 
     async def settle(key, nav, run):
         nonlocal current
@@ -245,6 +273,14 @@ async def main():
             store.note_for(key, correction)
         else:
             store.done(key)
+            if (
+                not (current and current[0] == key and current[1].expected)
+                and not store.db.execute(
+                    "SELECT 1 FROM history WHERE task_id=? AND kind='dispatch' LIMIT 1",
+                    (key,),
+                ).fetchone()
+            ):
+                emit("no-dispatch", task=key, revision=revisions[key])
         if current and current[0] == key:
             _, nav, run = current
             nav.cancelled.set()
@@ -272,12 +308,17 @@ async def main():
                 emit("empty")
                 return
             emit("heard", text=text)
-            key = msg.get("steer")
-            if key or (
-                current and text.lower().startswith(("actually", "instead", "i meant"))
+            if msg.get("steer") or text.lower().startswith(
+                ("actually", "instead", "i meant")
             ):
-                key = key or current[0]
-                if key not in targets or store.get(key).status == "done":
+                focus = msg.get("focus") or {}
+                key = focus.get("task")
+                if (
+                    key not in targets
+                    or store.get(key).status == "done"
+                    or calls[key] != call_id.get()
+                    or revisions[key] != focus.get("revision")
+                ):
                     emit("error", reason="That task has already stopped.")
                     return
                 emit("steer", task=key, revision=revisions[key])
@@ -298,10 +339,11 @@ async def main():
                     reason="Focus the intended window and summon the bubble again.",
                 )
                 return
-            target = Target(destination)
+            target = Target(*destination)
             task = store.add(text)
             store.log("turn", msg["turn"], task.id)
             revisions[task.id] = 0
+            calls[task.id] = call_id.get()
             targets[task.id] = target
             emit(
                 "submitted",
@@ -326,11 +368,13 @@ async def main():
     inputs = set()
     while line := await asyncio.to_thread(sys.stdin.buffer.readline):
         msg = json.loads(line)
+        call_id.set(msg["call"])
         if msg["op"] == "bind":
             bound = None
             try:
-                bound = bind(msg["hwnd"], msg["owner"])
-                emit("target", target=bound[0])
+                window = bind(msg["hwnd"], msg["owner"])
+                bound = (window, not msg["hwnd"])
+                emit("target", target=window[0])
             except Exception:
                 emit("error", reason="Focus the target window, then use the shortcut.")
         elif msg["op"] == "end":

@@ -1,0 +1,52 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { validate, project } = require('../scripts/evidence.cjs');
+
+function example() {
+  const result = {
+    card: 'Alex moved the launch to Thursday. The budget is now forty dollars.',
+    voiced: 3200,
+    release: true,
+    first: 120,
+    finding: 400,
+    turns: [{ end: 25 }, { start: 70, end: 100 }],
+  };
+  result.copied = result.card;
+  const events = [
+    { pid: 9, handle: 7 },
+    { index: 0 },
+    { index: 1, at: 200, body: result.card },
+    result,
+    { transcript: 'Paris. ' + result.card, early: 'The capital is Paris.' },
+  ];
+  const trace = [
+    { kind: 'speech-accepted' },
+    { kind: 'submitted', at: 35 },
+    { kind: 'bound', owner: 'freefall.brain.loop', live: true },
+    { kind: 'decision', command: 'press', tokens: 5 },
+    { kind: 'dispatch', action: 'a' },
+    { kind: 'dialogue-audio', task: null, at: 111 },
+    { kind: 'readback', match: true, observation: 3, action: 'a', at: 208 },
+    { kind: 'answer', observation: 3, action: 'a', at: 210 },
+    { kind: 'audio', at: 300, final: true },
+  ].map((e) => ({ task: 1, session: 's', call: 'c', turn: 'turn', target: '7', revision: 0, pid: 9, ...e }));
+  return { events, trace };
+}
+test('evidence rejects failed runs, unrelated speech, stale tasks and late dialogue', () => {
+  assert.throws(() => project(__dirname), /success.json/);
+  const { events, trace } = example();
+  validate('overlap', events, trace);
+  for (const change of [
+    ({ events }) => (events.at(-1).early = 'I am working.'),
+    ({ events }) => (events.at(-1).transcript = 'Paris. I am working.'),
+    ({ trace }) => (trace.find((e) => e.kind === 'answer').task = 2),
+    ({ trace }) => (trace.find((e) => e.kind === 'dialogue-audio').at = 310),
+    ({ trace }) => (trace.find((e) => e.kind === 'readback').action = 'other'),
+    ({ trace }) => (trace.find((e) => e.kind === 'dispatch').call = 'retired'),
+  ]) {
+    const altered = example();
+    change(altered);
+    assert.throws(() => validate('overlap', altered.events, altered.trace));
+  }
+});

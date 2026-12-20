@@ -32,6 +32,7 @@ const exe = process.env.VBN_EXE;
     await evaluate(`{
         const connect=AudioBufferSourceNode.prototype.connect;
         window.output=[];
+        window.blocks=[];
         window.turns=[];
         const open=AudioContext.prototype.createMediaStreamSource;
         AudioContext.prototype.createMediaStreamSource=function(stream){
@@ -56,6 +57,7 @@ const exe = process.env.VBN_EXE;
               const samples=e.inputBuffer.getChannelData(0);
               e.outputBuffer.getChannelData(0).set(samples);
               if(samples.some(x=>Math.abs(x)>.001)){
+                blocks.push({at:Date.now(),end:output.length+samples.length});
                 window.firstOutput??=Date.now();
                 if(!document.querySelector('.result').hidden)window.firstFinding??=Date.now();
                 output.push(...samples);
@@ -72,6 +74,14 @@ const exe = process.env.VBN_EXE;
           return connect.call(this,dest,...rest);
         }
       };void 0`);
+    if (process.env.VBN_SCENARIO === 'drop')
+      await evaluate(`{
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(...args){
+        if(!window.dropped){window.dropped=true;return}
+        return start.apply(this,args);
+      }
+    };void 0`);
     if (process.env.VBN_WARM)
       await page.waitForSelector('.bubble[data-ready=true]', { state: 'attached', timeout: 60000 });
     await evaluate("document.querySelector('.orb').click()");
@@ -83,7 +93,7 @@ const exe = process.env.VBN_EXE;
       console.log('OBS ' + JSON.stringify({ release: true }));
       return;
     }
-    const deadline = Date.now() + 65000;
+    const deadline = Date.now() + (process.env.VBN_SCENARIO === 'drop' ? 18000 : 65000);
     while (Date.now() < deadline) {
       const ui = await evaluate(
         "({status:document.querySelector('.status').innerText,work:document.querySelector('.work').textContent,card:document.querySelector('.result').hidden?'':document.querySelector('#result-text').textContent})",
@@ -107,8 +117,8 @@ const exe = process.env.VBN_EXE;
         if (
           await evaluate("!!window.outputRate && document.querySelector('.bubble').dataset.speech==='ended'")
         ) {
-          const { rate, samples, first, finding } = await evaluate(
-            '({rate:outputRate,samples:output,first:firstOutput,finding:firstFinding})',
+          const { rate, samples, first, finding, blocks } = await evaluate(
+            '({rate:outputRate,samples:output,first:firstOutput,finding:firstFinding,blocks})',
           );
           fs.writeFileSync(
             path.join(dir, 'output.pcm'),
@@ -132,7 +142,9 @@ const exe = process.env.VBN_EXE;
                 rate,
                 first,
                 finding,
+                blocks,
                 release,
+                dropped: await evaluate('!!window.dropped'),
                 at: Date.now(),
               }),
           );

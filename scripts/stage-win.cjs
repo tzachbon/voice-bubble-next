@@ -15,10 +15,19 @@ if (
 const home = run('artifacts/runtime/Scripts/python.exe', ['-c', 'import sys; print(sys.base_prefix)']);
 execFileSync('artifacts/runtime/Scripts/python.exe', ['-B', 'worker/verify_models.py'], {
   windowsHide: true,
-  env: { ...process.env, PYTHONPATH: path.resolve('artifacts/freefall/src'),
-    FREEFALL_MODELS_DIR: path.resolve('artifacts/models'), PYTHONNOUSERSITE:'1' }
+  env: {
+    ...process.env,
+    PYTHONPATH: path.resolve('artifacts/freefall/src'),
+    FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
+    PYTHONNOUSERSITE: '1',
+  },
 });
 const dest = fs.mkdtempSync(path.resolve('artifacts', 'stage-'));
+const revision = run('git', ['rev-parse', 'HEAD']) + (run('git', ['status', '--porcelain']) ? '-dirty' : '');
+fs.writeFileSync(
+  path.join(dest, 'build.json'),
+  JSON.stringify({ revision, freefall: manifest.freefall.revision }),
+);
 function copy(from, to) {
   fs.cpSync(from, path.join(dest, to), {
     recursive: true,

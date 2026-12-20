@@ -77,6 +77,8 @@ class Planner:
         self.event(
             "decision",
             command=line.split()[0],
+            observation=images[-1].seq,
+            element=int(line.split("#")[1]) if line.startswith("press ") else None,
             model=MODEL,
             tokens=data.get("eval_count"),
         )
@@ -150,9 +152,10 @@ class Navigation:
                 cmd, error="Already visited. Read the newly selected view."
             )
         self.expected = control["runtime"]
-        action = uuid.uuid4().hex
+        self.prior = self.view.labels
+        self.action = action = uuid.uuid4().hex
         self.log("dispatch", json.dumps([action, self.target.bound, self.expected]))
-        self.event("dispatch", action=action, observation=frame.seq)
+        self.event("dispatch", action=action, observation=frame.seq, element=n)
         loop = asyncio.get_running_loop()
 
         async def guide(bounds, rect):
@@ -174,11 +177,11 @@ class Navigation:
         )
         await asyncio.shield(self.pending)
         posted = self.clock.now()
-        self.event("checking")
+        self.event("checking", action=action)
         after = await self.observe()
         deadline = self.clock.now() + 0.8
         while (
-            after.selected() != [self.expected] or after.labels == self.initial
+            after.selected() != [self.expected] or after.labels == self.prior
         ) and self.clock.now() < deadline:
             await asyncio.sleep(0.025)
             after = await self.observe()
@@ -200,9 +203,16 @@ class Navigation:
             and self.answer in after.labels
             and after.labels.count(self.answer) == 1
             and self.answer not in self.initial
+            and self.answer not in self.prior
             and not self.cancelled.is_set()
         )
-        self.event("readback", match=ok, observation=self.ring.newest().seq)
+        self.event(
+            "readback",
+            match=ok,
+            observation=self.ring.newest().seq,
+            action=getattr(self, "action", None),
+            text=self.answer if ok else None,
+        )
         return [
             Answer("step_done", "predicate", probability=float(ok), backend=self.name)
         ]

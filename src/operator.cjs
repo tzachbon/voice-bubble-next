@@ -44,6 +44,9 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
   );
   const bindings = new Map();
   const session = randomUUID();
+  let call = null;
+  const submissions = new Set();
+  const cancel = (id) => activity.cancel(id, true);
   const debug = process.argv.includes('--trace-operator');
   function trace(e) {
     if (!debug) return;
@@ -72,6 +75,8 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       path.join(root, 'operator.jsonl'),
       JSON.stringify({
         session,
+        call: e.call,
+        element: e.element,
         turn,
         target,
         pid,
@@ -100,12 +105,12 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
   let closed = false,
     ready = false;
   const send = (msg) => {
-    if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(msg) + '\n');
+    if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify({ call, ...msg }) + '\n');
   };
   function fail() {
     if (closed) return;
     closed = true;
-    for (const id of bindings.keys()) activity.cancel(id);
+    for (const id of bindings.keys()) cancel(id);
     publish();
     notify('error', 'Local operator stopped. Check the runtime and model files.');
   }
@@ -125,6 +130,25 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     if (e.kind === 'ready') ready = true;
     const id = String(e.task),
       revision = e.revision;
+    if (e.kind === 'no-dispatch') {
+      const t = activity.tasks.get(id);
+      if (
+        t?.state === 'unknown' &&
+        t.revision === revision &&
+        bindings.get(id)?.call === e.call &&
+        !t.pendingEffect
+      ) {
+        t.state = 'cancelled';
+        t.history[t.history.length - 1] = {
+          revision,
+          state: 'cancelled',
+          label: 'Cancelled before dispatch.',
+        };
+        publish();
+      }
+      return;
+    }
+    if (e.kind !== 'ready' && !(e.kind === 'error' && !e.call) && (!call || e.call !== call)) return;
     if (['ready', 'error', 'heard', 'empty', 'dialogue'].includes(e.kind))
       return notify(e.kind, e.text || e.reason);
     const audio = () =>
@@ -140,28 +164,37 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     if (e.kind === 'synthesizing') return notify('synthesizing', e.speech);
     if (e.kind === 'dialogue-audio') return audio();
     if (e.kind === 'submitted') {
+      if (!submissions.delete(e.turn)) return;
       if (!activity.accept({ task: id, revision, seq: 0, title: e.title, type: 'submitted' })) {
         send({ op: 'cancel', task: e.task });
         return notify('error', 'Task history is full.');
       }
       for (const key of bindings.keys()) if (!activity.tasks.has(key)) bindings.delete(key);
-      bindings.set(id, { target: e.target });
+      bindings.set(id, { call, target: e.target, pid: e.pid, created: e.created });
       publish();
       return;
     }
     const b = bindings.get(id),
       t = activity.tasks.get(id);
     if (!b || !t || revision !== t.revision) return;
+    if (
+      !['steer', 'silent', 'audio'].includes(e.kind) &&
+      (e.target !== b.target || e.pid !== b.pid || e.created !== b.created)
+    )
+      return;
     const accept = (event) => activity.accept({ task: id, revision, seq: t.seq + 1, ...event });
     const phase = (phase, label) => accept({ type: 'phase', phase, label });
     switch (e.kind) {
       case 'steer':
         if (!activity.steer(id)) return;
-        bindings.set(id, { target: b.target });
+        bindings.set(id, { call, target: b.target, pid: b.pid, created: b.created });
         notify('interrupt');
         break;
       case 'bound':
-        b.live = e.live === true && e.owner === 'freefall.brain.loop' && !!e.model;
+        b.live =
+          e.live === true &&
+          e.owner === 'freefall.brain.loop' &&
+          e.model === require('../models.json').artifacts[1].name;
         if (!b.live) {
           phase('blocked', 'No live worker');
           send({ op: 'cancel', task: e.task });
@@ -169,12 +202,35 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         }
         phase('running', 'Reading navigation');
         break;
+      case 'observed':
+        if (Number.isSafeInteger(e.observation) && e.observation > (b.observation || 0))
+          b.observation = e.observation;
+        return;
+      case 'decision':
+        if (
+          b.live &&
+          e.observation === b.observation &&
+          e.model === require('../models.json').artifacts[1].name &&
+          e.tokens > 0
+        )
+          b.decision = e;
+        return;
       case 'dispatch':
-        if (!b.live) return;
+        if (
+          !b.live ||
+          b.decision?.command !== 'press' ||
+          e.element !== b.decision.element ||
+          e.observation !== b.observation ||
+          e.observation !== b.decision.observation
+        )
+          return;
+        b.decision = null;
+        b.dispatched = e.observation;
         b.match = null;
         accept({ type: 'dispatch', action: e.action, target: b.target, label: 'Selecting a view' });
         break;
       case 'checking':
+        if (!t.action || e.action !== t.action) return;
         phase('checking', 'Checking the selection');
         break;
       case 'geometry': {
@@ -198,12 +254,24 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         if (e.action === t.action) activity.clear(id);
         break;
       case 'readback':
-        b.match = e.match && t.state === 'checking' ? { action: t.action, seq: e.observation } : null;
+        b.match =
+          e.match === true &&
+          t.state === 'checking' &&
+          e.action === t.action &&
+          b.decision?.command === 'done' &&
+          b.decision.observation > b.dispatched &&
+          e.observation === b.observation &&
+          b.observation > b.decision.observation
+            ? { action: e.action, seq: e.observation, text: e.text }
+            : null;
         break;
       case 'answer':
         if (
           !b.live ||
           !b.match ||
+          e.text !== b.match.text ||
+          e.action !== b.match.action ||
+          e.observation !== b.match.seq ||
           !activity.observe({
             task: id,
             revision,
@@ -239,27 +307,35 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       return closed;
     },
     end() {
-      for (const id of bindings.keys()) activity.cancel(id);
+      for (const id of bindings.keys()) cancel(id);
       send({ op: 'end' });
+      call = null;
+      submissions.clear();
       publish();
     },
     bind(hwnd) {
       if (!ready && !hwnd) throw Error('Still loading local models');
+      call ??= randomUUID();
       send({ op: 'bind', hwnd, owner: process.pid });
     },
     submit(pcm, rate, steer) {
       const turn = randomUUID();
-      trace({ kind: 'speech-accepted', turn });
+      submissions.add(turn);
+      const focus = steer
+        ? activity.tasks.get(String(steer))
+        : [...activity.tasks.values()].find((t) => ['running', 'checking', 'attempted'].includes(t.state));
+      trace({ kind: 'speech-accepted', call, turn });
       send({
         op: 'submit',
         turn,
         pcm: Buffer.from(pcm).toString('base64'),
         rate,
         steer: Number(steer) || null,
+        focus: focus ? { task: Number(focus.id), revision: focus.revision } : null,
       });
     },
     cancel(id) {
-      if (activity.cancel(id)) {
+      if (cancel(id)) {
         send({ op: 'cancel', task: Number(id) });
         publish();
       }
@@ -271,7 +347,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     close() {
       if (closed) return;
       closed = true;
-      for (const id of bindings.keys()) activity.cancel(id);
+      for (const id of bindings.keys()) cancel(id);
       child.kill();
       publish();
     },

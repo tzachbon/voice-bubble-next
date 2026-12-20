@@ -44,10 +44,10 @@ class Activity {
     if(t.history.length>100)t.history.shift();
     return t.revision;
   }
-  cancel(key) {
+  cancel(key, uncertain=false) {
     const t = this.tasks.get(key); if (!t || terminal.has(t.state)) return false;
-    t.revision++; t.state = t.pendingEffect ? 'unknown' : 'cancelled'; this.clear(key);
-    t.history.push({revision:t.revision, state:t.state, label:t.pendingEffect ? 'Stopped. The last action needs readback.' : 'Cancelled before dispatch.'});
+    t.revision++; t.state = t.pendingEffect||uncertain ? 'unknown' : 'cancelled'; this.clear(key);
+    t.history.push({revision:t.revision, state:t.state, label:t.state==='unknown' ? 'Stopped. The last action needs readback.' : 'Cancelled before dispatch.'});
     if(t.history.length>100)t.history.shift();
     return true;
   }

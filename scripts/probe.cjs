@@ -14,17 +14,20 @@ function identity() {
   const exe = process.env.VBN_EXE;
   const files = {};
   if (exe) {
-    for (const name of [
-      path.basename(exe),
-      'resources/app.asar',
-      'resources/worker/companion.py',
-      'resources/worker/operator_loop.py',
-      'resources/worker/windows_target.py',
-      'resources/models.json',
-    ]) {
+    const receipt = JSON.parse(readFileSync('artifacts/installed.json', 'utf8'));
+    assert.equal(exe, receipt.executable);
+    const stamp = JSON.parse(
+      readFileSync(path.join(path.dirname(exe), 'resources/artifacts/build.json'), 'utf8'),
+    );
+    assert.equal(stamp.revision, receipt.revision);
+    assert.equal(stamp.freefall, require('../models.json').freefall.revision);
+    assert.ok(!stamp.revision.endsWith('-dirty'), 'Use a clean commit for installed proof');
+    assert.equal(receipt.revision, revision, 'Repackage this checkout before testing an installed build');
+    for (const name of Object.keys(receipt.files)) {
       files[name] = createHash('sha256')
         .update(readFileSync(path.join(path.dirname(exe), name)))
         .digest('hex');
+      assert.equal(files[name], receipt.files[name].toLowerCase(), name);
     }
   }
   return { revision, mode: 'offscreen', packaged: !!exe, files, platform: os.release() };
@@ -162,39 +165,53 @@ async function trial(layout) {
     assert.equal(end.card, events.find((e) => e.index === (redirect ? 2 : 1)).body);
     assert.equal(end.copied, end.card);
     assert.ok(end.voiced > 1000);
-    const transcript = execFileSync(
-      path.resolve('artifacts/runtime/Scripts/python.exe'),
-      [
-        '-c',
-        "from freefall.audio.local_speech import Model; import sys, pathlib; print(Model('whisper:small').transcribe(pathlib.Path(sys.argv[1]).read_bytes(), int(sys.argv[2])))",
-        path.join(dir, 'output.pcm'),
-        String(end.rate),
-      ],
-      {
-        windowsHide: true,
-        encoding: 'utf8',
-        timeout: 45000,
-        env: {
-          ...process.env,
-          PYTHONPATH: path.resolve('artifacts/freefall/src'),
-          FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
+    const transcribe = (file) =>
+      execFileSync(
+        path.resolve('artifacts/runtime/Scripts/python.exe'),
+        [
+          '-c',
+          "from freefall.audio.local_speech import Model; import sys, pathlib; print(Model('whisper:small').transcribe(pathlib.Path(sys.argv[1]).read_bytes(), int(sys.argv[2])))",
+          path.join(dir, file),
+          String(end.rate),
+        ],
+        {
+          windowsHide: true,
+          encoding: 'utf8',
+          timeout: 45000,
+          env: {
+            ...process.env,
+            PYTHONPATH: path.resolve('artifacts/freefall/src'),
+            FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
+          },
         },
-      },
-    );
-    events.push({ transcript: transcript.trim() });
-    assert.match(
-      transcript,
-      ['tabs', 'overlap'].includes(layout)
-        ? /Alex.*Thursday.*(?:forty dollars|\$40)/i
-        : /Mira.*Sunday.*noon/i,
-    );
-    if (question) assert.match(transcript, redirect ? /Paris.*Mira/is : /Paris.*Alex/is);
+      );
+    const transcript = transcribe('output.pcm').trim();
+    let early;
+    if (question) {
+      const boundary = events.find((e) => e.index === 1).at;
+      const last = end.blocks.filter((b) => b.at < boundary).at(-1);
+      assert.ok(last);
+      writeFileSync(
+        path.join(dir, 'early.pcm'),
+        readFileSync(path.join(dir, 'output.pcm')).subarray(0, last.end * 2),
+      );
+      early = transcribe('early.pcm').trim();
+    }
+    delete end.blocks;
+    events.push({ transcript, early });
+    const evidence = require('./evidence.cjs');
+    evidence.validate(layout, events, trace);
+    writeFileSync(path.join(dir, 'observer.json'), JSON.stringify(events, null, 2));
+    evidence.complete(dir);
     return { dir, card: end.copied };
   } finally {
     app?.kill();
     target.kill();
     writeFileSync(path.join(dir, 'observer.json'), JSON.stringify(events, null, 2));
-    console.log(dir, events);
+    console.log(
+      dir,
+      events.map(({ blocks, ...event }) => event),
+    );
   }
 }
 (async () => {

@@ -8,10 +8,10 @@ $archive=Join-Path "$PWD/dist" ("local-"+[guid]::NewGuid().ToString('N')+'.zip')
 $hash=(Get-FileHash -LiteralPath $archive).Hash
 $exe=& "$PSScriptRoot/install-win.ps1" -Archive $archive -Sha256 $hash
 $installed=Split-Path $exe
-$entry=@{archive=$archive;sha256=$hash;executable=$exe;files=@{}}
+$entry=@{archive=$archive;sha256=$hash;executable=$exe;files=@{};revision=(Get-Content -Raw -LiteralPath "$installed/resources/artifacts/build.json" | ConvertFrom-Json).revision}
 foreach($name in @('Voice Bubble Next Preview.exe','resources/app.asar','resources/models.json',
                     'resources/worker/companion.py','resources/worker/operator_loop.py','resources/worker/windows_target.py',
-                    'resources/worker/verify_models.py','resources/artifacts/freefall/src/freefall/brain/loop.py')){
+                    'resources/worker/verify_models.py','resources/artifacts/build.json','resources/artifacts/freefall/src/freefall/brain/loop.py')){
   $digest=(Get-FileHash -LiteralPath (Join-Path $installed $name)).Hash
   if($digest -ne (Get-FileHash -LiteralPath (Join-Path "$PWD/dist/win-unpacked" $name)).Hash){throw "Install mismatch $name"}
   $entry.files[$name]=$digest

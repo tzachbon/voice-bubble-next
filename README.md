@@ -6,7 +6,7 @@ The tested path is narrow. It reads one newly visible text label after a selecti
 
 ## Set up Windows x64
 
-Use Node 24+, Git, uv, Windows PowerShell, and a local Ollama instance with the exact model in [models.json](models.json). The setup downloads Freefall, Python dependencies and speech models. It checks the local planner digest and never falls back to a hosted service. The test profile needs several GB of disk space. Setup assumes an existing local inference server on port 11434. Set `VBN_PORT` to use a different loopback port.
+Use Node 24+, Git, uv, PowerShell 7, Windows PowerShell, and a local Ollama instance with the exact model in [models.json](models.json). The setup downloads Freefall, Python dependencies and speech models. It checks the local planner digest and never falls back to a hosted service. The test profile needs several GB of disk space. Setup assumes an existing local inference server on port 11434. Set `VBN_PORT` to use a different loopback port.
 
 ```powershell
 npm ci
@@ -31,6 +31,7 @@ npm run probe
 npm run probe -- steer
 npm run probe -- overlap
 npm run probe -- combined
+npm run probe -- drop
 npm run probe -- lost
 npm run probe -- stop
 ```

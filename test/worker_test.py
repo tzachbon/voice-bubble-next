@@ -69,6 +69,8 @@ class Guards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 windows.inspect(bound)
             group.Name = "Navigation"
+            with self.assertRaises(ValueError):
+                windows.inspect(bound)
             row.Name = "Unread"
             old = windows.inspect(bound)
             other = control("ListItem", "Unread")
@@ -92,6 +94,7 @@ class Readback(unittest.IsolatedAsyncioTestCase):
         nav = Navigation(None, lambda *a, **kw: None, lambda *a: None)
         nav.expected = ("requested",)
         nav.initial = ("Previous",)
+        nav.prior = ("Stale",)
         nav.answer = "New facts"
         for selection, labels, ok in [
             (("other",), ("New facts",), 0),
@@ -112,6 +115,9 @@ class Readback(unittest.IsolatedAsyncioTestCase):
             nav.view = view
             result = await nav.decide([SimpleNamespace(name="step_done")])
             self.assertEqual(result[0].probability, ok)
+        nav.prior = view.labels
+        result = await nav.decide([SimpleNamespace(name="step_done")])
+        self.assertEqual(result[0].probability, 0)
 
 
 if __name__ == "__main__":
