@@ -87,6 +87,40 @@ test('idle mute and pause cannot activate voice', async () => {
     assert.ok(!events.includes('call') && !events.includes('open'));
   }
 });
+test('steering cannot relabel a question already captured before the click', async () => {
+  for (const interrupted of [false,'verified','cancel']) {
+    const { events, q, api, document } = renderer();
+    await q('.orb').onclick();
+    const input=(...levels)=>{
+      for(const level of levels)
+        api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}});
+    };
+    input(.5,.5,0);
+    await document.click({target:{dataset:{command:'steer',task:'1'}}});
+    if(interrupted==='verified') api.publish({tasks:[{id:'1',state:'verified'}]});
+    if(interrupted==='cancel') await document.click({target:{dataset:{command:'cancel',task:'1'}}});
+    input(0,0,0,0);
+    assert.deepEqual(events.at(-1),{correction:null});
+    input(.5,.5,0,0,0,0,0);
+    assert.deepEqual(events.at(-1),{correction:interrupted?null:'1'});
+  }
+});
+test('two successive corrections keep their original tasks through the silence boundary', async () => {
+  const { events, q, api, document } = renderer();
+  await q('.orb').onclick();
+  const input=(...levels)=>{
+    for(const level of levels)
+      api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}});
+  };
+  const arm=(task)=>document.click({target:{dataset:{command:'steer',task}}});
+  await arm('1');
+  input(.5,.5,0);
+  await arm('2');
+  input(0,0,0,0);
+  assert.deepEqual(events.at(-1),{correction:'1'});
+  input(.5,.5,0,0,0,0,0);
+  assert.deepEqual(events.at(-1),{correction:'2'});
+});
 test('a completed task releases an unused correction before the next question', async () => {
   const { events, q, api, document } = renderer();
   await q('.orb').onclick();

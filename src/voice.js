@@ -17,6 +17,7 @@
     muted = false,
     starting = false,
     steer,
+    capturedSteer,
     discardCorrection;
   const pending = [];
   const authorized = new Set();
@@ -60,7 +61,7 @@
   }
   function release() {
     generation++;
-    steer = null;
+    steer = capturedSteer = null;
     starting = false;
     processor?.disconnect();
     processor = null;
@@ -191,6 +192,8 @@
         root.style.setProperty('--level', Math.min(1, power * 10));
         chunks.push(Int16Array.from(samples, (x) => Math.round(32767 * Math.max(-1, Math.min(1, x)))));
         if (talking) {
+          // A click during the trailing silence belongs to the next utterance.
+          if (!speech) capturedSteer = steer;
           speech += samples.length;
           quiet = 0;
           if (!discarded && speech > rate * 0.13) {
@@ -209,10 +212,11 @@
             root.dataset.state = 'thinking';
             status('Working');
             api
-              .utterance(new Uint8Array(pcm.buffer), rate, steer)
+              .utterance(new Uint8Array(pcm.buffer), rate, capturedSteer?.task ?? null)
               .catch(() => status('Audio was not accepted'));
-            steer = null;
+            if (steer === capturedSteer) steer = null;
           }
+          capturedSteer = null;
           chunks = [];
           discarded = false;
           speech = quiet = 0;
@@ -251,25 +255,34 @@
     if (e.key === 'Escape') end();
   });
   window.addEventListener('pagehide', release);
-  function disarm() {
-    discardCorrection?.();
-    steer = null;
-    if (stream && !output) status('Listening');
+  function disarm(id) {
+    if (!id) return;
+    if (capturedSteer?.task === id) {
+      discardCorrection?.();
+      capturedSteer = null;
+    }
+    if (steer?.task === id) {
+      steer = null;
+      if (stream && !output) status('Listening');
+    }
   }
   api.subscribe(({ tasks }) => {
-    if (!steer) return;
-    const target = tasks.find((t) => t.id === steer);
-    if (!target || !['queued', 'running', 'attempted', 'checking'].includes(target.state)) disarm();
+    for (const direction of [steer, capturedSteer]) {
+      if (!direction) continue;
+      const target = tasks.find((t) => t.id === direction.task);
+      if (!target || !['queued', 'running', 'attempted', 'checking'].includes(target.state))
+        disarm(direction.task);
+    }
   });
   document.addEventListener('click', async (e) => {
     const { command, task } = e.target.dataset;
     if (command === 'steer') {
       if (!stream || starting) return status(muted ? 'Unmute to change direction' : 'Wait for microphone');
-      steer = task;
+      steer = { task };
       status('Listening for a correction');
     }
     if (command === 'cancel') {
-      if (steer === task) disarm();
+      disarm(task);
       api.cancel(task);
     }
     if (command === 'repeat') {
