@@ -1,0 +1,52 @@
+{
+  "name": "voice-bubble-next",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "description": "Local companion host under development. Not yet a computer operator.",
+  "license": "MIT",
+  "author": "Tzach Bonfil",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "test:ui": "node scripts/ui-test.cjs",
+    "dist": "electron-builder --publish never",
+    "build:orb": "esbuild src/orb/orb-entry.ts --bundle --minify --format=iife --target=es2022 --outfile=src/orb.js",
+    "prestart": "npm run build:orb",
+    "pretest:ui": "npm run build:orb",
+    "predist": "npm run build:orb"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "app.voicebubblenext.preview",
+    "productName": "Voice Bubble Next Preview",
+    "files": [
+      "src/**",
+      "LICENSE",
+      "NOTICES.md",
+      "models.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity"
+    }
+  },
+  "dependencies": {
+    "ogl": "1.0.11"
+  }
+}

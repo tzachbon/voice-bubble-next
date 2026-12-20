@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; font-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice assistant</title>
+  <link rel="stylesheet" href="bubble.css">
+
+  <script src="bar.js" defer></script>
+  <script src="orb.js" defer></script>
+<link rel="stylesheet" href="bar-extra.css"></head>
+<body>
+  <main class="bubble" data-state="disconnected">
+    <button class="orb" id="orb" type="button" aria-label="Connect voice assistant">
+      <span class="rim" aria-hidden="true"></span>
+      <span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <canvas width="360" height="192" aria-hidden="true"></canvas>
+    </button>
+    <div class="console">
+      <div class="readout" id="activity">
+        <label class="status" for="orb"><span role="status" aria-live="polite">Tap to talk</span></label>
+        <span class="work" aria-live="polite" hidden></span>
+      </div>
+      <div class="heard-line" dir="auto" hidden></div>
+      <section class="result" aria-label="Task result" hidden>
+        <p id="result-text" dir="auto"></p>
+        <div class="result-actions">
+          <button class="copy-result" type="button" hidden>Copy</button>
+          <button class="open-result" type="button" hidden>Open draft</button>
+          <button class="dismiss-result" type="button" aria-label="Dismiss result" title="Dismiss result"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </div>
+      </section>
+      <div class="controls">
+      <button class="recording" type="button" hidden title="Stop local recording" aria-label="Stop local recording">REC</button>
+      <span class="grip" title="Move Voice Bubble" aria-hidden="true"></span>
+      <button class="mute" type="button" aria-pressed="false" aria-label="Mute microphone" title="Mute microphone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/><path class="slash" d="M2 2l20 20"/></svg>
+      </button>
+      <button class="pause" type="button" aria-label="Pause and stop tasks" title="Pause call and stop tasks">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M8 5v14M16 5v14" stroke-width="3.5"/><path class="play" d="M6 4l13 8-13 8Z"/></svg>
+      </button>
+      <button class="options" type="button" title="More controls" aria-label="More controls" aria-expanded="false" aria-controls="actions">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+      </button>
+      <div class="stack" id="actions" hidden>
+      <div class="sensitivity">
+        <label for="sensitivity">Mic sensitivity</label>
+        <span id="sensitivity-value" aria-hidden="true"></span>
+        <input id="sensitivity" type="range" min="0" max="100" value="75" title="Lower to ignore quieter voices. Raise if I miss your words.">
+      </div>
+      <button class="compact" type="button" aria-label="Minimize" title="Minimize" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path class="plus" d="M12 5v14"/></svg>
+      </button>
+      <button class="settings" type="button" aria-label="Open settings" title="Settings" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.7 2.4 2 .9 2.3-1 2 3.5-1.8 1.8v2.8l1.8 1.8-2 3.5-2.3-1-2 .9L14 21h-4l-.7-2.4-2-.9-2.3 1-2-3.5 1.8-1.8v-2.8L3 8.8l2-3.5 2.3 1 2-.9Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+      </button>
+      <button class="close" type="button" aria-label="Close call and stop tasks" title="Close call (Esc)" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+      </div>
+      <span class="divider"></span>
+      <div class="jobs" aria-label="Tasks">
+        <button class="active" type="button" aria-label="Current activity">
+          <span class="task-icon" aria-hidden="true"></span>
+          <span class="description"><strong></strong><small></small></span>
+        </button>
+        <button class="waiting" type="button" hidden></button>
+        <button class="waiting" type="button" hidden></button>
+        <button class="waiting" type="button" hidden></button>
+      </div>
+      <button class="details" type="button" aria-label="Show activity" title="Show activity" aria-expanded="false" aria-controls="activity">
+        <span class="count" hidden></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      </div>
+    </div>
+    <audio autoplay></audio>
+  </main>
+<section id="task-history" aria-label="Task history" hidden></section></body>
+</html>

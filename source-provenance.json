@@ -1,0 +1,30 @@
+{
+  "sourceRevision": "0ef9a3009fa061fd05612488a65cdb4c4695b7c4",
+  "authorization": "Owner authorized MIT publication of selected bubble/orb source on 2026-12-20; third-party terms retained",
+  "files": [
+    {
+      "file": "orb-entry.ts",
+      "sha256": "10aa5fe01a64b0b31957478d624af920b088fabe8aec6c7615b9d63a8719036a"
+    },
+    {
+      "file": "components/ui/orb-renderer.ts",
+      "sha256": "f9a236c8df7f89869e43dbd21225bc861c9e6c88b9da28ca344867f5c21bde3a"
+    },
+    {
+      "file": "bubble/index.html",
+      "sha256": "25e69ece3b6bc3f8a59e7ae54ef0deec175267c7fcd7646106ba2f99d7dc2cef"
+    },
+    {
+      "file": "bubble/bubble.css",
+      "sha256": "0a83b868b3378a9337a357b24479f2abd811189941bde71b415a66dfda9633cf"
+    },
+    {
+      "file": "bubble/geist.woff2",
+      "sha256": "19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1"
+    },
+    {
+      "file": "bubble/geist-license.txt",
+      "sha256": "71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f"
+    }
+  ]
+}

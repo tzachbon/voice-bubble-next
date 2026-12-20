@@ -1,0 +1,10 @@
+node_modules/
+dist/
+artifacts/
+profiles/
+local-only/
+*.log
+.env*
+*.wav
+*.pcm
+*.jsonl

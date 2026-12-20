@@ -1,0 +1,1 @@
+{"schema":1,"status":"setup-blocked","defaults":{"voice":"local","reasoning":"local","vision":"local"},"artifacts":[],"note":"No weights bundled. No download is permitted until version, digest, license, languages and resource requirements are reviewed. No cloud fallback."}
