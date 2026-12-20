@@ -43,6 +43,41 @@ function read(dir) {
   return validate(layout, events, trace);
 }
 
+function ordered(...times) {
+  for (const [i, t] of times.entries()) {
+    assert.ok(Number.isFinite(t) && (!i || times[i - 1] <= t), 'Invalid event chronology');
+  }
+}
+
+function selection(trace, task, revision, start, effect) {
+  const current = trace.filter((e) => e.task === task.task && e.revision === revision);
+  const dispatch = current.find((e) => e.kind === 'dispatch');
+  assert.ok(dispatch?.action && dispatch.element && dispatch.observation);
+  const frame = current.find((e) => e.kind === 'observed' && e.observation === dispatch.observation);
+  const planFor = (decision) =>
+    current.find((e) => e.kind === 'planning' && e.observation === decision.observation);
+  const press = current.find(
+    (e) =>
+      e.kind === 'decision' &&
+      e.command === 'press' &&
+      e.observation === dispatch.observation &&
+      e.element === dispatch.element,
+  );
+  const bound = current.find((e) => e.kind === 'bound');
+  const check = (...chain) => {
+    for (const [i, e] of chain.entries()) {
+      assert.ok(e && e.target === task.target && e.pid === task.pid && e.created === task.created);
+      if (i) assert.ok(current.indexOf(e) > current.indexOf(chain[i - 1]));
+    }
+  };
+  check(frame, bound, planFor(dispatch), press, dispatch);
+  // The instantaneous list fixture reports only its change event. The delayed
+  // cases additionally require the actual start below to prove overlap.
+  ordered(start.at, frame.at, dispatch.at, effect.started ?? effect.at, effect.at);
+  assert.ok(trace.indexOf(start) < trace.indexOf(frame));
+  return { current, dispatch, check, planFor };
+}
+
 function validate(layout, events, trace) {
   assert.ok(['tabs', 'list', 'combined', 'steer', 'overlap', 'drop'].includes(layout));
   const redirected = ['combined', 'steer'].includes(layout);
@@ -89,6 +124,30 @@ function validate(layout, events, trace) {
   );
   assert.equal(trace.filter((e) => e.kind === 'dispatch').length, visible.length - 1);
   const result = events.find((e) => e.card);
+  assert.equal(result.turns.length, 1 + Number(redirected) + Number(question));
+  ordered(...result.turns.flatMap((turn) => [turn.start, turn.end]));
+  ordered(result.turns[0].end, task.at);
+  const initial = selection(trace, task, 0, task, visible[1]);
+  let final = initial;
+  if (redirected) {
+    const steer = trace.find((e) => e.kind === 'steer');
+    const settled = trace.find((e) => e.kind === 'settled');
+    assert.equal(steer.revision, 0);
+    assert.equal(settled.revision, 1);
+    assert.ok(
+      trace.indexOf(initial.dispatch) < trace.indexOf(steer) && trace.indexOf(steer) < trace.indexOf(settled),
+    );
+    ordered(
+      visible[1].started,
+      result.turns[1].start,
+      result.turns[1].end,
+      steer.at,
+      visible[1].at,
+      settled.at,
+    );
+    final = selection(trace, task, 1, settled, visible[2]);
+    assert.notEqual(initial.dispatch.action, final.dispatch.action);
+  }
   assert.equal(visible[0].index, 0);
   assert.equal(result.card, visible.at(-1).body);
   assert.equal(result.copied, result.card);
@@ -104,16 +163,8 @@ function validate(layout, events, trace) {
   assert.ok(
     observed && visible.at(-1).at <= observed.at && observed.at <= answer.at && answer.at <= result.finding,
   );
-  const current = trace.filter((e) => e.task === task.task && e.revision === answer.revision);
-  assert.ok(current.some((e) => e.kind === 'bound'));
-  const dispatch = current.find((e) => e.kind === 'dispatch' && e.action === answer.action);
-  const press = current.find(
-    (e) =>
-      e.kind === 'decision' &&
-      e.command === 'press' &&
-      e.observation === dispatch.observation &&
-      e.element === dispatch.element,
-  );
+  const { current, dispatch, check, planFor } = final;
+  assert.equal(dispatch.action, answer.action);
   const done = current.find(
     (e) =>
       e.kind === 'decision' &&
@@ -122,39 +173,14 @@ function validate(layout, events, trace) {
       e.observation < observed.observation,
   );
   const frames = current.filter((e) => e.kind === 'observed');
-  assert.ok(press && done && frames.at(-1).observation === observed.observation);
-  assert.ok(visible.at(-1).at <= frames.at(-1).at && frames.at(-1).at <= observed.at);
-  const planFor = (decision) =>
-    current.find((e) => e.kind === 'planning' && e.observation === decision.observation);
-  const chain = [
-    frames.find((e) => e.observation === press.observation),
-    planFor(press),
-    press,
-    dispatch,
-    frames.find((e) => e.observation === done.observation),
-    planFor(done),
-    done,
-    frames.at(-1),
-    observed,
-    answer,
-  ];
-  for (const [i, e] of chain.entries()) {
-    assert.ok(e && e.target === task.target && e.pid === task.pid);
-    if (i) assert.ok(current.indexOf(e) > current.indexOf(chain[i - 1]));
-  }
+  assert.ok(done && frames.at(-1).observation === observed.observation);
+  const after = frames.find((e) => e.observation === done.observation);
+  ordered(visible.at(-1).at, after.at, frames.at(-1).at, observed.at);
+  check(dispatch, after, planFor(done), done, frames.at(-1), observed, answer);
   assert.ok(
     observed.action === answer.action &&
       observed.observation === answer.observation &&
       observed.target === task.target,
-  );
-  assert.ok(
-    trace.some(
-      (e) =>
-        e.kind === 'dispatch' &&
-        e.action === answer.action &&
-        e.target === task.target &&
-        e.revision === answer.revision,
-    ),
   );
   assert.ok(
     trace.filter((e) => e.kind === 'audio').every((e) => e.revision === answer.revision && e.at >= answer.at),
@@ -178,10 +204,9 @@ function validate(layout, events, trace) {
       early.trim(),
       /^(?:(?:the )?capital(?: of france)? is |france['’]s capital is |it['’]s |it is )?paris[.!]?$/i,
     );
-    assert.ok(
-      reply.at >= result.turns.at(-1).end && reply.at <= result.first && result.first < visible[1].at,
-    );
-    assert.ok(visible[1].at < answer.at);
+    const turn = result.turns.at(-1);
+    ordered(visible[1].started, turn.start, turn.end, reply.at, result.first, visible[1].at);
+    assert.ok(result.first < visible[1].at);
   }
   if (layout === 'drop') assert.equal(result.dropped, true);
   return { trace, visible, result, task, answer, observed, transcript, layout };
