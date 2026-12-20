@@ -2,7 +2,7 @@
 // External observer. The fixture reports its own selection and visible text over stdout.
 const { spawn, execFileSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
-const { mkdtempSync, writeFileSync, readFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdtempSync, writeFileSync, readFileSync } = require('node:fs');
 const path = require('node:path'),
   os = require('node:os'),
   assert = require('node:assert/strict');
@@ -10,11 +10,11 @@ const { createHash } = require('node:crypto');
 const revision =
   execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() +
   (execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() ? '-dirty' : '');
-function identity() {
+function identity(comparison) {
   const exe = process.env.VBN_EXE;
   const files = {};
   if (exe) {
-    const receipt = JSON.parse(readFileSync('artifacts/installed.json', 'utf8'));
+    const receipt = comparison?.build ?? JSON.parse(readFileSync('artifacts/installed.json', 'utf8'));
     assert.equal(exe, receipt.executable);
     const stamp = JSON.parse(
       readFileSync(path.join(path.dirname(exe), 'resources/artifacts/build.json'), 'utf8'),
@@ -22,7 +22,9 @@ function identity() {
     assert.equal(stamp.revision, receipt.revision);
     assert.equal(stamp.freefall, require('../models.json').freefall.revision);
     assert.ok(!stamp.revision.endsWith('-dirty'), 'Use a clean commit for installed proof');
-    assert.equal(receipt.revision, revision, 'Repackage this checkout before testing an installed build');
+    if (comparison) {
+      if (stamp.runtimeVersion) assert.equal(stamp.runtimeVersion, receipt.runtime);
+    } else assert.equal(receipt.revision, revision, 'Repackage this checkout before testing an installed build');
     for (const name of Object.keys(receipt.files)) {
       files[name] = createHash('sha256')
         .update(readFileSync(path.join(path.dirname(exe), name)))
@@ -30,13 +32,13 @@ function identity() {
       assert.equal(files[name], receipt.files[name].toLowerCase(), name);
     }
   }
-  return { revision, mode: 'offscreen', packaged: !!exe, files, platform: os.release() };
+  return { revision: comparison?.build.revision ?? revision, mode: 'offscreen', packaged: !!exe, files, platform: os.release() };
 }
-async function trial(layout) {
+async function trial(layout, comparison) {
   const redirect = ['steer', 'combined'].includes(layout);
   const question = ['overlap', 'combined'].includes(layout);
   const dir = mkdtempSync(path.join(os.tmpdir(), 'vbn-probe-'));
-  writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ ...identity(), layout }, null, 2));
+  writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ ...identity(comparison), layout }, null, 2));
   const target = spawn(
     'powershell.exe',
     [
@@ -63,6 +65,17 @@ async function trial(layout) {
         const e = JSON.parse(line);
         events.push(e);
         if (!e.handle || app) return;
+        if (comparison) {
+          const request = path.join(dir, 'request.wav');
+          try {
+            if (existsSync(comparison.speech)) copyFileSync(comparison.speech, request);
+            else copyFileSync(request, comparison.speech);
+          } catch (error) {
+            clearTimeout(timer);
+            reject(error);
+            return;
+          }
+        }
         const env = { ...process.env, VBN_PROBE: dir, APPDATA: dir, VBN_SCENARIO: layout };
         delete env.ELECTRON_RUN_AS_NODE;
         app = spawn(
@@ -242,7 +255,7 @@ async function trial(layout) {
     );
   }
 }
-(async () => {
+async function main() {
   if (process.argv[2]) return trial(process.argv[2]);
   const first = await trial('tabs'),
     second = await trial('list');
@@ -266,7 +279,9 @@ async function trial(layout) {
     ),
   );
   console.log('Projection', file);
-})().catch((e) => {
+}
+module.exports = { trial, revision };
+if (require.main === module) main().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });

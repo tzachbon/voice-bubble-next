@@ -84,7 +84,8 @@ def load_voice():
 
     folder = Path(os.environ["FREEFALL_MODELS_DIR"])
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 3
+    # Reserve capacity for recognition and the desktop during playback.
+    opts.intra_op_num_threads = min(6, max(1, (os.cpu_count() or 2) // 2))
     engine = ort.InferenceSession(
         str(folder / "kokoro-v1.0.int8.onnx"),
         sess_options=opts,

@@ -22,13 +22,18 @@ execFileSync('artifacts/runtime/Scripts/python.exe', ['-B', 'worker/verify_model
     PYTHONNOUSERSITE: '1',
   },
 });
+const runtimeVersion = run('artifacts/runtime/Scripts/python.exe', [
+  '-B', '-c', 'import onnxruntime; print(onnxruntime.__version__)',
+]);
+if (!fs.readFileSync('worker/requirements-win.txt', 'utf8').split(/\r?\n/).includes('onnxruntime==' + runtimeVersion))
+  throw Error('Stale voice runtime. Run npm run setup:win before packaging.');
 const dest = fs.mkdtempSync(path.resolve('artifacts', 'stage-'));
 async function stage() {
   const revision =
     run('git', ['rev-parse', 'HEAD']) + (run('git', ['status', '--porcelain']) ? '-dirty' : '');
   fs.writeFileSync(
     path.join(dest, 'build.json'),
-    JSON.stringify({ revision, freefall: manifest.freefall.revision }),
+    JSON.stringify({ revision, freefall: manifest.freefall.revision, runtimeVersion }),
   );
   function copy(from, to) {
     fs.cpSync(from, path.join(dest, to), {

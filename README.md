@@ -23,6 +23,17 @@ Use the task history to change direction or stop. Mute releases the microphone. 
 
 The application keeps the Freefall database in its local profile. It contains spoken goals, corrections and action history. Debug timing events are opt-in with `--trace-operator`. There is no automatic upload or retention manager. Keep the entire profile private.
 
+## Compare installed voice latency
+
+Before updating a private installation, save a copy of its `artifacts/installed.json` receipt as `artifacts/baseline.json`. Keep that installation. Run setup again after a dependency change, then install the current clean revision. Use only trusted receipts from your own builds.
+
+```powershell
+node scripts/compare.cjs artifacts/baseline.json ready 20
+node scripts/compare.cjs artifacts/baseline.json startup 20
+```
+
+Each pair alternates build order and uses one identical prerecorded request in a fresh WPF fixture starting at Settings. Ready waits for the models to load. Startup begins talking as soon as the bubble opens. The local planner service is shared, so startup measures application startup with a running service. Keep the same hardware, local server, model manifest and observer throughout. The command records all attempts under the printed local directory. It reports speech-end offsets in milliseconds. Failed attempts count as infinite latency (null if a percentile lands on a failure). A speed claim requires at least 20 pairs, every candidate call correct, and lower median and 95th percentile time to the spoken finding. The observer still requires the native selection, fresh readback, full spoken answer, clipboard result and mic release.
+
 ## Run the Windows acceptance probes
 
 ```powershell

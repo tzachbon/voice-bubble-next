@@ -1,0 +1,94 @@
+'use strict';
+// Installed Windows A/B. Run sequentially so the two local workers never compete for the device.
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function summarize(rows) {
+  function side(name) {
+    const calls = rows.map((pair) => pair[name]);
+    const stats = { correct: calls.filter((call) => call.ok).length };
+    for (const key of ['firstEffect', 'verified', 'answerAudio']) {
+      const times = calls.map((call) => {
+        if (!call.ok) return Infinity;
+        assert.ok(Number.isFinite(call[key]), 'Missing ' + key);
+        return call[key];
+      }).sort((a, b) => a - b);
+      const rank = (q) => {
+        const value = times[Math.ceil(q * times.length) - 1];
+        return Number.isFinite(value) ? value : null;
+      };
+      stats[key] = { p50: rank(0.5), p95: rank(0.95) };
+    }
+    return stats;
+  }
+  const before = side('before');
+  const after = side('after');
+  const improved = rows.length >= 20 && after.correct === rows.length &&
+    ['p50', 'p95'].every((k) => before.answerAudio[k] != null && after.answerAudio[k] < before.answerAudio[k]);
+  return { pairs: rows.length, before, after, improved };
+}
+
+async function compare() {
+  const [baseline, mode, count = '20'] = process.argv.slice(2);
+  assert.ok(baseline && ['ready', 'startup'].includes(mode) && /^[1-9]\d*$/.test(count),
+    'Usage: node scripts/compare.cjs <baseline receipt> ready|startup [pairs]');
+  const { trial, revision } = require('./probe.cjs');
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const builds = { before: read(baseline), after: read('artifacts/installed.json') };
+  assert.equal(builds.after.revision, revision);
+  assert.match(builds.before.revision, /^[a-f0-9]{40}$/);
+  assert.notEqual(builds.before.revision, revision);
+  assert.notEqual(builds.before.sha256, builds.after.sha256);
+  execFileSync('git', ['merge-base', '--is-ancestor', builds.before.revision, revision]);
+  const manifest = fs.readFileSync('models.json');
+  for (const build of Object.values(builds)) {
+    const resources = path.join(path.dirname(build.executable), 'resources');
+    for (const file of [path.basename(build.executable), 'resources/app.asar', 'resources/artifacts/build.json',
+      'resources/worker/companion.py', 'resources/worker/operator_loop.py', 'resources/worker/windows_target.py']) {
+      assert.match(build.files[file], /^[a-f0-9]{64}$/i, 'Missing package digest for ' + file);
+    }
+    assert.deepEqual(fs.readFileSync(path.join(resources, 'models.json')), manifest);
+    const requirements = fs.readFileSync(path.join(resources, 'worker/requirements-win.txt'), 'utf8');
+    build.runtime = requirements.match(/^onnxruntime==([\d.]+)/m)[1];
+    assert.ok(fs.existsSync(path.join(resources, 'artifacts/runtime/Lib/site-packages',
+      'onnxruntime-' + build.runtime + '.dist-info/METADATA')));
+  }
+  const root = fs.mkdtempSync(path.resolve('artifacts', 'paired-' + mode + '-'));
+  const output = path.join(root, 'summary.json');
+  console.log(output);
+  if (mode === 'ready') process.env.VBN_WARM = '1';
+  else delete process.env.VBN_WARM;
+  delete process.env.VBN_REPLAY;
+  const rows = [];
+  const digest = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const speech = path.join(root, 'request.wav');
+  for (let i = 0; i < Number(count); i++) {
+    const pair = {};
+    for (const name of i % 2 ? ['after', 'before'] : ['before', 'after']) {
+      const build = builds[name];
+      process.env.VBN_EXE = build.executable;
+      try {
+        const result = await trial('tabs', { build, speech });
+        const events = read(path.join(result.dir, 'observer.json'));
+        const timing = events.find((e) => e.speechEnd);
+        assert.ok(timing && timing.firstAudio === timing.answerAudio);
+        assert.equal(digest(path.join(result.dir, 'request.wav')), digest(speech));
+        pair[name] = { ok: true, dir: result.dir, ...timing };
+      } catch (error) {
+        pair[name] = { ok: false, error: error.message };
+        console.error(error);
+      }
+    }
+    rows.push(pair);
+    const summary = summarize(rows);
+    fs.writeFileSync(output, JSON.stringify({ mode, builds, rows, summary }, null, 2));
+    console.log('pair', i + 1, JSON.stringify(summary));
+  }
+  if (!summarize(rows).improved) process.exitCode = 1;
+}
+if (require.main === module) compare().catch((error) => { console.error(error); process.exitCode = 1; });
+module.exports = { summarize };
