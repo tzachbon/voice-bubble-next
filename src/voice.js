@@ -19,6 +19,7 @@
     steer,
     capturedSteer,
     visibleTasks = [],
+    activeTask,
     discardCorrection;
   const pending = [];
   const authorized = new Set();
@@ -202,7 +203,7 @@
             capturedSteer = steer;
             const task = steer
               ? visibleTasks.find((t) => t.id === steer.task)
-              : visibleTasks.find((t) => ['running', 'attempted', 'checking'].includes(t.state));
+              : activeTask;
             capturedFocus = task ? { task: task.id, revision: task.revision } : null;
           }
           speech += samples.length;
@@ -276,6 +277,10 @@
   }
   api.subscribe(({ tasks }) => {
     visibleTasks = tasks;
+    const next = tasks.find((t) => ['running', 'attempted', 'checking'].includes(t.state));
+    if (!steer && (activeTask?.id !== next?.id || activeTask?.revision !== next?.revision))
+      discardCorrection?.();
+    activeTask = next;
     for (const direction of [steer, capturedSteer]) {
       if (!direction) continue;
       const target = tasks.find((t) => t.id === direction.task);
@@ -287,7 +292,7 @@
     const { command, task } = e.target.dataset;
     if (command === 'steer') {
       if (!stream || starting) return status(muted ? 'Unmute to change direction' : 'Wait for microphone');
-      if (steer && steer.task !== task) discardCorrection?.();
+      if (steer?.task !== task) discardCorrection?.();
       steer = { task };
       status('Listening for a correction');
     }
@@ -335,6 +340,11 @@
     if (kind === 'error') {
       root.dataset.state = 'error';
       return status(data);
+    }
+    // Tracking desktop progress belongs to its task. The microphone is ready for another turn.
+    if (kind === 'heard' && stream && root.dataset.state === 'thinking') {
+      root.dataset.state = 'listening';
+      status('Listening');
     }
     if (kind === 'heard' || kind === 'dialogue') {
       q('.heard-line').textContent = data;

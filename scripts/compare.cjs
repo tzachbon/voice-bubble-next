@@ -12,6 +12,11 @@ function measure(dir) {
   assert.equal(layout, 'tabs');
   assert.equal(result.first, result.finding);
   const speechEnd = result.turns[0].end;
+  const frames = trace.filter((e) => e.kind === 'observed');
+  // Previous builds emitted only frames. Never infer a native read count from them.
+  const nativeReads = frames.at(-1).nativeReads ?? null;
+  if (frames.some((e) => e.nativeReads != null))
+    assert.deepEqual(frames.map((e) => e.nativeReads), [1, 3, 4], 'Unexpected target reads');
   return {
     ok: true,
     dir,
@@ -21,7 +26,9 @@ function measure(dir) {
     firstAudio: result.first - speechEnd,
     answerAudio: result.finding - speechEnd,
     plans: trace.filter((e) => e.kind === 'planning').length,
-    scans: trace.filter((e) => e.kind === 'observed').length,
+    observations: frames.length,
+    dispatches: trace.filter((e) => e.kind === 'dispatch').length,
+    nativeReads,
   };
 }
 
@@ -30,8 +37,11 @@ function summarize(rows) {
     const calls = rows.map((pair) => pair[name]);
     const stats = {
       correct: calls.filter((call) => call.ok).length,
-      // One decision to navigate, one to finish. Observe before, after and at independent readback.
-      withinBudget: calls.filter((call) => call.ok && call.plans === 2 && call.scans === 3).length,
+      counted: calls.filter((call) => call.ok && call.nativeReads === 4).length,
+      matched: calls.filter((call) =>
+        call.ok && call.plans === 2 && call.observations === 3 && call.dispatches === 1 &&
+        (call.nativeReads === 4 || (name === 'before' && call.nativeReads === null)),
+      ).length,
     };
     for (const key of ['firstEffect', 'verified', 'answerAudio']) {
       const times = calls.map((call) => {
@@ -50,12 +60,13 @@ function summarize(rows) {
   const before = side('before');
   const after = side('after');
   // A missing observation on either side invalidates a win, even below the p95 cutoff.
-  const improved =
+  const spokenImproved =
     rows.length >= 20 &&
-    before.withinBudget === rows.length &&
-    after.withinBudget === rows.length &&
+    before.matched === rows.length &&
+    after.matched === rows.length &&
     ['p50', 'p95'].every((k) => before.answerAudio[k] != null && after.answerAudio[k] < before.answerAudio[k]);
-  return { pairs: rows.length, before, after, improved };
+  const improved = spokenImproved && before.counted === rows.length && after.counted === rows.length;
+  return { pairs: rows.length, before, after, spokenImproved, improved };
 }
 
 async function compare() {

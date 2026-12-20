@@ -33,7 +33,16 @@ function render(s){
   const visible=!!t?.result && dismissed.get(t.id)!==t.revision;
   q('.result').hidden=!visible;q('.copy-result').hidden=!visible;
   root.dataset.result=String(visible);
-  if(t?.result){q('#result-text').textContent=t.result;q('.copy-result').onclick=async()=>{if(await window.companion.copy(t.id))q('.copy-result').textContent='Copied';};}
+  const copy=q('.copy-result');
+  copy.textContent='Copy';
+  copy.onclick=null;
+  if(visible){
+    q('#result-text').textContent=t.result;
+    copy.onclick=async function confirmCopy(){
+      const copied=await window.companion.copy(t.id);
+      if(copy.onclick===confirmCopy)copy.textContent=copied?'Copied':'Copy unavailable';
+    };
+  }
   q('.dismiss-result').onclick=()=>{if(t){dismissed.set(t.id,t.revision);render(snapshot);}};
 }
 window.companion.snapshot().then(render);

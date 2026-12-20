@@ -203,6 +203,7 @@ class Target:
         if identity(bound[0]) != bound:
             raise ValueError("Window identity changed")
         self.bound = bound
+        self.reads = 0
         self.foreground = foreground
         self.bubble = bubble
         self.pool = ThreadPoolExecutor(
@@ -217,6 +218,7 @@ class Target:
         work = partial(
             inspect, self.bound, *args, foreground=self.foreground, bubble=self.bubble
         )
+        self.reads += 1
         return await asyncio.get_running_loop().run_in_executor(self.pool, work)
 
     def close(self):

@@ -146,6 +146,10 @@ class Guards(unittest.TestCase):
     def test_independent_question_keeps_discussion_goals_on_desktop(self):
         for text in (
             "What changed in the discussion?",
+            "What does the conversation say?",
+            "What is on my screen?",
+            "What happened in the other chat?",
+            "What is the latest message in this thread?",
             "What changed in the current view?",
             "What is visible in my current view?",
             "What changed in this view?",
@@ -164,6 +168,11 @@ class Guards(unittest.TestCase):
             "What type of animal is a dolphin?",
             "And what is the capital of France?",
             "What is an open syllable?",
+            "What is the function of the Tab key?",
+            "What is the purpose of the message queue?",
+            "How do open windows affect air conditioning?",
+            "How is a jury selected?",
+            "What is a window of opportunity?",
             "What is the English Channel?",
             "How do window screens work?",
             "What is a selected committee?",
@@ -369,6 +378,24 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
 
 
 class Readback(unittest.IsolatedAsyncioTestCase):
+    async def test_count_native_reads_including_dispatch_revalidation(self):
+        bound = (7, 42, 123)
+        with (
+            patch.object(windows, "identity", return_value=bound),
+            patch.object(windows.ui, "InitializeUIAutomationInCurrentThread"),
+            patch.object(windows, "inspect", return_value="frame") as inspect,
+        ):
+            target = windows.Target(bound, foreground=False)
+            try:
+                await target.read()
+                await target.read("frame", 1, threading.Event(), None)
+                await target.read()
+                await target.read()
+                self.assertEqual(inspect.call_count, 4)
+                self.assertEqual(target.reads, 4)
+            finally:
+                target.close()
+
     async def test_same_label_in_the_wrong_view_never_verifies(self):
         nav = Navigation(None, lambda *a, **kw: None, lambda *a: None)
         nav.expected = ("requested",)
@@ -390,7 +417,7 @@ class Readback(unittest.IsolatedAsyncioTestCase):
             async def read(view=view):
                 return view
 
-            nav.target = SimpleNamespace(read=read)
+            nav.target = SimpleNamespace(read=read, reads=1)
             nav.view = view
             result = await nav.decide([SimpleNamespace(name="step_done")])
             self.assertEqual(result[0].probability, ok)

@@ -142,7 +142,7 @@ class Navigation:
         )
         self.elements.put(ElementTable(str(frame.seq), frame.seq, w, h, view.controls))
         self.view = view
-        self.event("observed", observation=frame.seq)
+        self.event("observed", observation=frame.seq, nativeReads=self.target.reads)
         return view
 
     async def execute(self, cmd, frame):

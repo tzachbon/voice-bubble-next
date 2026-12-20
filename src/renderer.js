@@ -7,7 +7,10 @@ function render(s){
   }
   const t=s.tasks.find(t=>t.id===selected)||s.tasks.at(-1);
   if(t){$('status').textContent=t.state;$('work').textContent=t.title;$('history').replaceChildren();const list=document.createElement('ol');for(const h of t.history){const li=document.createElement('li'),strong=document.createElement('strong');strong.textContent=h.state;li.append(strong,document.createTextNode(h.label));list.append(li);}$('history').append(list);}
-  $('result').hidden=!t?.result;if(t?.result){$('answer').textContent=t.result;resultId=t.id;}
+  $('result').hidden=!t?.result;
+  resultId=t?.result?t.id:null;
+  $('copied').textContent='';
+  if(resultId)$('answer').textContent=t.result;
   // Desktop geometry is deliberately not drawn inside this renderer window.
   // A native click-through overlay must translate it using its display origin.
   $('guide').hidden=true;
@@ -15,7 +18,12 @@ function render(s){
 }
 $('settings').onclick=()=>$('preferences').showModal();
 $('guides').onchange=()=>window.companion.guides($('guides').checked);
-$('copy').onclick=async()=>{$('copied').textContent=await window.companion.copy(resultId)?'Copied':'Copy unavailable';};
+$('copy').onclick=async()=>{
+  const id=resultId;
+  if(!id)return;
+  const copied=await window.companion.copy(id);
+  if(resultId===id)$('copied').textContent=copied?'Copied':'Copy unavailable';
+};
 const steps=['Welcome','Choose voice and grant access','Choose shortcut','Real practice'];
 function showStep(){$('step').textContent=steps[step];$('steptext').textContent=step===0?'Your existing choices stay in place.':'Not ready: setup integration is still being built.';$('next').hidden=step===3;}
 $('replay').onclick=()=>{step=0;$('onboarding').hidden=false;showStep();};

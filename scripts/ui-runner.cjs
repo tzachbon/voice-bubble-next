@@ -40,6 +40,17 @@ app.whenReady().then(async()=>{
     assert.match(await evaluate("document.getElementById('task-history').textContent"),/Sunday/);
     await evaluate("document.querySelector('.copy-result').click()");await evaluate('new Promise(r=>setTimeout(r,20))');
     assert.equal(await evaluate("document.querySelector('.copy-result').textContent"),'Copied');
+    a.accept({type:'dispatch',task:'goal2',revision:0,seq:1,action:'read3',target:'thread3',label:'Reading another thread'});
+    a.observe({task:'goal2',revision:0,action:'read3',target:'thread3',observation:'third',seq:0,result:'verified',afterAction:true,summary:'Different finding'});
+    await flush();
+    await evaluate("document.querySelector('.jobs button:last-child').click()");
+    assert.equal(await evaluate("document.querySelector('#result-text').textContent"), 'Different finding');
+    assert.equal(await evaluate("document.querySelector('.copy-result').textContent"),'Copy');
+    assert.match(copied,/Sunday/);
+    await evaluate("document.querySelector('.copy-result').click();document.querySelector('.jobs button').click()");
+    await flush();
+    assert.equal(copied,'Different finding');
+    assert.equal(await evaluate("document.querySelector('.copy-result').textContent"),'Copy');
     await evaluate("document.querySelector('.dismiss-result').click()");
     await flush();
     assert.equal(await evaluate("document.querySelector('.result').hidden"),true);

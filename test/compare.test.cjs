@@ -5,8 +5,8 @@ const { summarize } = require('../scripts/compare.cjs');
 
 function pairs() {
   return Array.from({ length: 20 }, (_, i) => ({
-    before: { plans: 2, scans: 3, answerAudio: 5000 + i, verified: 2500, firstEffect: 2100, ok: true },
-    after: { plans: 2, scans: 3, answerAudio: 3200 + i, verified: 2400, firstEffect: 2000, ok: true },
+    before: { plans: 2, observations: 3, dispatches: 1, nativeReads: 4, answerAudio: 5000 + i, verified: 2500, firstEffect: 2100, ok: true },
+    after: { plans: 2, observations: 3, dispatches: 1, nativeReads: 4, answerAudio: 3200 + i, verified: 2400, firstEffect: 2000, ok: true },
   }));
 }
 
@@ -43,7 +43,7 @@ test('an incomplete baseline cannot turn identical timings into an improvement',
 
 test('a faster spoken answer cannot hide extra or missing decisions and scans', () => {
   for (const side of ['before', 'after']) {
-    for (const key of ['plans', 'scans']) {
+    for (const key of ['plans', 'observations', 'dispatches', 'nativeReads']) {
       const rows = pairs();
       rows[0][side][key]++;
       assert.equal(summarize(rows).improved, false);
@@ -59,4 +59,15 @@ test('a finding uses its observed audio block time, with or without prior speech
   assert.deepEqual(audioTiming([finding]), { first: 100, finding: 100 });
   assert.deepEqual(audioTiming([{ at: 35, finding: false }, finding]), { first: 35, finding: 100 });
   assert.equal(audioTiming([{ at: 35, finding: false }]).finding, undefined);
+});
+
+test('historical recordings can support spoken timing but cannot prove the native read count', () => {
+  const rows = pairs();
+  for (const { before } of rows) before.nativeReads = null;
+  const report = summarize(rows);
+  assert.equal(report.before.counted, 0);
+  assert.equal(report.improved, false);
+  assert.equal(report.spokenImproved, true);
+  rows[0].after.nativeReads = 5;
+  assert.equal(summarize(rows).spokenImproved, false);
 });

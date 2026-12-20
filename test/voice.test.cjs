@@ -291,3 +291,48 @@ test('the focus of implicit corrections is frozen at speech onset, including no 
     });
   }
 });
+
+for (const rate of [16000, 48000]) {
+  for (const boundary of ['task', 'revision', 'arm', 'unchanged']) {
+    test(`quiet pre-roll follows implicit focus across ${boundary} at ${rate} Hz`, async () => {
+      const { api, q, document } = renderer(rate);
+      await q('.orb').onclick();
+      const input = (level, count) => {
+        for (let i = 0; i < count; i++)
+          api.processor.onaudioprocess({
+            inputBuffer: { getChannelData: () => new Float32Array(2048).fill(level) },
+          });
+      };
+      const turns = [];
+      api.utterance = async (pcm, hz, task, focus) => turns.push({ pcm: new Int16Array(pcm.buffer), focus });
+      api.publish({ tasks: [{ id: '1', revision: 0, state: 'attempted' }] });
+      input(0.004, 6);
+      const current = { id: boundary === 'task' ? '2' : '1', revision: Number(boundary === 'revision'), state: 'checking' };
+      api.publish({ tasks: [current] });
+      if (boundary === 'arm') await document.click({ target: { dataset: { command: 'steer', task: '1' } } });
+      input(0.002, 1);
+      input(0.5, 6);
+      input(0, 13);
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0].focus.task, current.id);
+      assert.equal(turns[0].focus.revision, current.revision);
+      assert.equal(turns[0].pcm.includes(Math.round(0.004 * 32767)), boundary === 'unchanged');
+      assert.ok(turns[0].pcm.includes(Math.round(0.002 * 32767)));
+    });
+  }
+}
+
+for (const state of ['blocked', 'unknown', 'cancelled']) {
+  test(`a task ending as ${state} without speech releases Working`, async () => {
+    const { q, api } = renderer();
+    await q('.orb').onclick();
+    for (const level of [.5,.5,0,0,0,0,0])
+      api.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(2048).fill(level) } });
+    assert.equal(q('.status span').textContent, 'Working');
+    api.send('heard', 'Read my discussion');
+    api.publish({ tasks: [{ id: '1', state: 'queued' }] });
+    api.publish({ tasks: [{ id: '1', state }] });
+    assert.equal(q('.status span').textContent, 'Listening');
+    assert.equal(q('.bubble').dataset.state, 'listening');
+  });
+}
