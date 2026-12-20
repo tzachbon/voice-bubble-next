@@ -321,7 +321,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     },
     bind(hwnd, capture, bubble) {
       // Mute only releases the microphone. Resume without rebinding the active call.
-      if (call) return;
+      if (call) return send({ op: 'resume' });
       replay = null;
       call = randomUUID();
       send({ op: 'bind', hwnd, capture, bubble, owner: process.pid });
@@ -347,6 +347,9 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         send({ op: 'cancel', task: Number(id) });
         publish();
       }
+    },
+    mute() {
+      if (call) send({ op: 'mute' });
     },
     interrupt() {
       send({ op: 'interrupt', call: replay?.call || call });

@@ -21,18 +21,24 @@ from windows_target import Target, bind
 
 
 def independent_question(text):
-    question = re.match(
-        r"^(who|what|where|why|when|how|is|are|was|were|do|does|did|has|have|will|would|can|could)\b",
-        text.strip(),
-        re.IGNORECASE,
+    # Default to conversation. An incidental verb in a question is not a request
+    # to operate a window. Explicit task corrections are handled before this.
+    request = re.sub(
+        r"^(?:(?:and|so|also|then|please|okay|ok|hey)[,\s]+)*"
+        r"(?:(?:can|could|would|will) you (?:please )?)?",
+        "",
+        text.strip().casefold(),
+    )
+    action = re.match(
+        r"(?:look at|show|open|read|click|select|switch|inspect|type|send|navigate|check|summari[sz]e)\b",
+        request,
     )
     context = re.search(
-        r"\b(?:(?:screen|view|discussion|conversation|thread|chat|channel|message|app|window|tab)s?"
-        r"|this|that|here|selected|open|read|click|select|switch|inspect|type(?!\s+of\b)|send)\b",
-        text,
-        re.IGNORECASE,
+        r"\b(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab)s?\b"
+        r"|\b(?:on screen|in this view|selected|what changed here)\b",
+        request,
     )
-    return bool(question and not context)
+    return not (action or context)
 
 
 async def converse(client, text):
@@ -140,6 +146,7 @@ async def main():
     recognition_lock = asyncio.Lock()
     generation = 0
     speech_epoch = 0
+    muted = False
     speaking = set()
     questions = set()
     bound = None
@@ -227,7 +234,8 @@ async def main():
                     action=nav.action,
                     observation=nav.ring.newest().seq,
                 )
-                schedule(speak(task.id, rev, text, speech_epoch))
+                if not muted:
+                    schedule(speak(task.id, rev, text, speech_epoch))
         except asyncio.CancelledError:
             return
         except Exception as error:
@@ -427,8 +435,14 @@ async def main():
                 emit("error", reason="Focus the target window, then use the shortcut.")
         elif msg["op"] == "interrupt":
             interrupt()
+        elif msg["op"] == "mute":
+            muted = True
+            interrupt()
+        elif msg["op"] == "resume":
+            muted = False
         elif msg["op"] == "end":
             generation += 1
+            muted = False
             # Do not cancel a native inference thread and prematurely release its lock.
             interrupt()
             bound = None

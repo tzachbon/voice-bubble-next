@@ -125,3 +125,23 @@ test('a newer observation invalidates a pending verified answer', (t) => {
   event('answer', { action: 'select', observation: 3, text: 'Seen' });
   assert.notEqual(activity.tasks.get('1').state, 'verified');
 });
+test('verified readback retains the full label beyond the short status limit', (t) => {
+  const { event, activity, notifications } = transport(t);
+  const model = 'qwen3-vl:4b-instruct';
+  const text = 'A'.repeat(1001) + ' שלום';
+  event('submitted', { title: 'read' });
+  event('observed', { observation: 1 });
+  event('bound', { live: true, owner: 'freefall.brain.loop', model });
+  event('decision', { command: 'press', element: 2, model, observation: 1, tokens: 4 });
+  event('dispatch', { action: 'select', element: 2, observation: 1 });
+  event('checking', { action: 'select' });
+  event('observed', { observation: 2 });
+  event('decision', { command: 'done', model, observation: 2, tokens: 6 });
+  event('observed', { observation: 3 });
+  event('readback', { match: true, action: 'select', observation: 3, text });
+  event('answer', { action: 'select', observation: 3, text });
+  event('audio', { pcm: 'AA==', final: true });
+  assert.equal(activity.tasks.get('1').state, 'verified');
+  assert.equal(activity.tasks.get('1').result, text);
+  assert.ok(notifications.includes('audio'));
+});

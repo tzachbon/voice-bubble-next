@@ -39,6 +39,7 @@ foreach($label in $items){
 }
 $nav.Add_SelectionChanged({
   $started=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  if($Layout -eq 'mute' -and $nav.SelectedIndex -eq 1){Start-Sleep -Seconds 3}
   if($Layout -eq 'steer' -and $nav.SelectedIndex -eq 1){Start-Sleep -Seconds 11}
   if($Layout -eq 'overlap' -and $nav.SelectedIndex -eq 1){Start-Sleep -Seconds 13}
   if($Layout -eq 'combined' -and $nav.SelectedIndex -eq 1){Start-Sleep -Seconds 19}

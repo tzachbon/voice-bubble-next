@@ -85,6 +85,23 @@ test('idle mute and pause cannot activate voice', async () => {
     assert.ok(!events.includes('call') && !events.includes('open'));
   }
 });
+test('stop discards an in-progress correction including its tail', async () => {
+  const { events, q, api, document } = renderer();
+  await q('.orb').onclick();
+  const speak = (...levels) => {
+    for (const level of levels)
+      api.processor.onaudioprocess({
+        inputBuffer: { getChannelData: () => new Float32Array(2048).fill(level) },
+      });
+  };
+  await document.click({ target: { dataset: { command: 'steer', task: '1' } } });
+  speak(0.5, 0.5);
+  await document.click({ target: { dataset: { command: 'cancel', task: '1' } } });
+  speak(0.5, 0.5, 0.5, 0, 0, 0, 0, 0);
+  assert.equal(events.filter((e) => e && typeof e === 'object' && 'correction' in e).length, 0);
+  speak(0.5, 0.5, 0, 0, 0, 0, 0);
+  assert.deepEqual(events.at(-1), { correction: null });
+});
 test('only a toggle can use the matching shortcut activation', async () => {
   const { events, q, api } = renderer();
   await api.send('toggle', 'once');

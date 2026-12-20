@@ -155,6 +155,10 @@ class Guards(unittest.TestCase):
             "Is Paris the capital of France?",
             "What is the capital of France?",
             "What type of animal is a dolphin?",
+            "And what is the capital of France?",
+            "What is an open syllable?",
+            "Could you explain how to read music?",
+            "Tell me about dolphins.",
         ):
             self.assertTrue(companion.independent_question(text), text)
 
@@ -199,6 +203,9 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
 
     async def test_transcription_while_planner_loads(self):
         await self.exercise_voice("planner")
+
+    async def test_mute_suppresses_new_synthesis_until_resume(self):
+        await self.exercise_voice("mute")
 
     async def test_interrupt_cancels_pending_dialogue(self):
         await self.exercise_voice("dialogue")
@@ -254,7 +261,24 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         if scenario != "planner":
             planner.set()
         recognized = "What is two plus two?" if scenario == "dialogue" else ""
+        if scenario == "mute":
+            recognized = "Read the current discussion"
+        selection = asyncio.Event()
+        result = asyncio.Event()
+
+        async def read_view(*args):
+            selection.set()
+            await result.wait()
+            return "Verified text"
+
         with (
+            patch.object(companion, "bind", return_value=(7, 42, 123)),
+            patch.object(
+                companion,
+                "Target",
+                return_value=SimpleNamespace(bound=(7, 42, 123), close=lambda: None),
+            ),
+            patch.object(companion, "Navigation") as navigation,
             patch.object(companion, "verify"),
             patch.object(
                 companion,
@@ -275,9 +299,32 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
                 companion, "emit", side_effect=lambda kind, **kw: events.append(kind)
             ),
         ):
+            navigation.side_effect = lambda target, event, log: SimpleNamespace(
+                action="reading",
+                pending=None,
+                event=event,
+                run=read_view,
+                ring=SimpleNamespace(newest=lambda: SimpleNamespace(seq=2)),
+            )
             job = asyncio.create_task(companion.main())
             try:
+                if scenario == "mute":
+                    send("bind", hwnd=7, owner=37)
                 send("submit", turn="one", pcm="AAA=", rate=16000)
+                if scenario == "mute":
+                    await wait_for(selection.is_set)
+                    send("mute")
+                    recognized = ""
+                    send("submit", turn="boundary", pcm="AAA=", rate=16000)
+                    await wait_for(lambda: "empty" in events)
+                    result.set()
+                    await wait_for(lambda: "answer" in events)
+                    send("resume")
+                    release.set()
+                    send("repeat", task=1, revision=0, text="Explicit replay")
+                    await wait_for(lambda: "Explicit replay" in generated)
+                    self.assertEqual(generated, ["Explicit replay"])
+                    return
                 if scenario == "dialogue":
                     await wait_for(dialogue.is_set)
                     send("interrupt")

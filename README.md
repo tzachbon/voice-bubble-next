@@ -35,11 +35,14 @@ npm run probe -- steer
 npm run probe -- overlap
 npm run probe -- combined
 npm run probe -- drop
+npm run probe -- mute
 npm run probe -- lost
 npm run probe -- stop
 $env:VBN_REPLAY = '1'
 try { npm run probe -- tabs } finally { Remove-Item Env:VBN_REPLAY }
 ```
+
+The mute probe releases capture during a pending selection. It requires the verified card and copy to survive with no synthesis request or output. The replay trial checks the spoken answer again after ending the call, with the microphone closed.
 
 The private installer creates a hashed ZIP and extracts it to a unique per-user directory. It registers no shortcut, service or startup item. To remove it, close the preview and remove only that installation directory. The inference server remains a prerequisite. Public CI packages the preview shell without the private runtime. Do not redistribute the development archive.
 

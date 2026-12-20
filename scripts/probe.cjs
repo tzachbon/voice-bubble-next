@@ -123,6 +123,17 @@ async function trial(layout) {
       return;
     }
     const end = events.find((e) => e.card);
+    if (layout === 'mute') {
+      const effect = events.find((e) => e.index === 1);
+      const dispatch = trace.find((e) => e.kind === 'dispatch');
+      assert.ok(dispatch.at <= end.mutedAt && end.mutedAt < effect.at);
+      assert.ok(end.release && end.status === 'Muted' && end.samples === 0);
+      assert.equal(end.copied, effect.body);
+      assert.equal(end.card, effect.body);
+      assert.equal(trace.filter((e) => e.kind === 'answer').length, 1);
+      assert.ok(!trace.some((e) => ['synthesizing', 'audio'].includes(e.kind)));
+      return;
+    }
     const speechEnd = end.turns[redirect ? 1 : 0].end;
     assert.ok(end.release);
     const answers = trace.filter((e) => e.kind === 'answer');

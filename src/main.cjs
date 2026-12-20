@@ -172,7 +172,7 @@ app.whenReady().then(() => {
   });
   handle('release', () => {
     active = false;
-    operator?.interrupt();
+    operator?.mute();
   });
   handle('interrupt', () => operator?.interrupt());
   handle('resize', (height) => {

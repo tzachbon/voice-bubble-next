@@ -87,6 +87,15 @@ const exe = process.env.VBN_EXE;
     if (process.env.VBN_WARM)
       await page.waitForSelector('.bubble[data-ready=true]', { state: 'attached', timeout: 60000 });
     await evaluate("document.querySelector('.orb').click()");
+    let mutedAt;
+    if (process.env.VBN_SCENARIO === 'mute') {
+      await page.waitForFunction(() => document.querySelector('.work').textContent === 'Task attempted');
+      mutedAt = await evaluate(`(()=>{
+        if (!mic.active) throw Error('Expected live microphone');
+        document.querySelector('.mute').click();
+        return Date.now();
+      })()`);
+    }
     if (process.env.VBN_SCENARIO === 'stop') {
       await page.waitForFunction(() => document.querySelector('.status span').textContent === 'Working');
       await evaluate("document.querySelector('.close').click()");
@@ -115,6 +124,12 @@ const exe = process.env.VBN_EXE;
           clicked = true;
           await evaluate("document.querySelector('.copy-result').click()");
           await page.screenshot({ path: path.join(dir, 'card.png') });
+        }
+        if (mutedAt) {
+          const copied = await app.evaluate(() => globalThis.copied);
+          const capture = await evaluate('({release:!mic.active, samples:output.length})');
+          console.log('OBS ' + JSON.stringify({ ...ui, ...capture, copied, mutedAt }));
+          return;
         }
         if (
           await evaluate("!!window.outputRate && document.querySelector('.bubble').dataset.speech==='ended'")

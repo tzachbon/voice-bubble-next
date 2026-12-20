@@ -16,7 +16,8 @@
     output,
     muted = false,
     starting = false,
-    steer;
+    steer,
+    discardCorrection;
   const pending = [];
   const authorized = new Set();
   function controls() {
@@ -62,6 +63,7 @@
     starting = false;
     processor?.disconnect();
     processor = null;
+    discardCorrection = null;
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
     silence();
@@ -172,7 +174,12 @@
       if (generation !== gen) return;
       let chunks = [],
         speech = 0,
+        discarded = false,
         quiet = 0;
+      discardCorrection = () => {
+        if (speech) discarded = true;
+        chunks = [];
+      };
       const rate = ctx.sampleRate;
       processor = ctx.createScriptProcessor(2048, 1, 1);
       processor.onaudioprocess = (e) => {
@@ -185,7 +192,7 @@
         if (talking) {
           speech += samples.length;
           quiet = 0;
-          if (speech > rate * 0.13) {
+          if (!discarded && speech > rate * 0.13) {
             silence(speech - samples.length <= rate * 0.13);
             root.dataset.state = 'user';
             status('Listening');
@@ -195,7 +202,7 @@
           if (!speech && chunks.length > 6) chunks.shift();
         }
         if ((speech && quiet > rate * 0.52) || chunks.length * samples.length > rate * 150) {
-          if (speech > rate * 0.2) {
+          if (!discarded && speech > rate * 0.2) {
             const pcm = new Int16Array(chunks.length * samples.length);
             chunks.forEach((c, i) => pcm.set(c, i * samples.length));
             root.dataset.state = 'thinking';
@@ -206,6 +213,7 @@
             steer = null;
           }
           chunks = [];
+          discarded = false;
           speech = quiet = 0;
         }
       };
@@ -252,6 +260,7 @@
     if (command === 'cancel') {
       silence(true);
       if (steer === task) {
+        discardCorrection?.();
         steer = null;
         if (stream) status('Listening');
       }
