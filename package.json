@@ -2,7 +2,7 @@
   "name": "voice-bubble-next",
   "version": "0.1.0-alpha.1",
   "private": true,
-  "description": "Local companion host under development. Not yet a computer operator.",
+  "description": "Windows preview of an on-device voice companion with verified navigation readback.",
   "license": "MIT",
   "author": "Tzach Bonfil",
   "main": "src/main.cjs",
@@ -14,12 +14,17 @@
     "build:orb": "esbuild src/orb/orb-entry.ts --bundle --minify --format=iife --target=es2022 --outfile=src/orb.js",
     "prestart": "npm run build:orb",
     "pretest:ui": "npm run build:orb",
-    "predist": "npm run build:orb"
+    "predist": "npm run build:orb",
+    "test:worker": "powershell.exe -NoProfile -File scripts/test-worker.ps1",
+    "install:preview": "powershell.exe -NoProfile -File scripts/package-local.ps1",
+    "probe": "node scripts/probe.cjs",
+    "setup:win": "powershell.exe -NoProfile -File scripts/setup-win.ps1"
   },
   "devDependencies": {
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
   },
   "build": {
     "appId": "app.voicebubblenext.preview",

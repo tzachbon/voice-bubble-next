@@ -1,0 +1,236 @@
+'use strict';
+(() => {
+  const api = window.companion;
+  if (!api.onVoice) return;
+  const q = (s) => document.querySelector(s),
+    root = q('.bubble'),
+    orb = q('.orb');
+  const status = (text) => {
+    q('.status span').textContent = text;
+    orb.setAttribute('aria-label', text);
+  };
+  let generation = 0,
+    stream,
+    ctx,
+    processor,
+    output,
+    muted = false,
+    starting = false,
+    steer;
+  const pending = [];
+  const authorized = new Set();
+  root.dataset.compact = 'false';
+  const slider = q('#sensitivity');
+  const history = q('#task-history');
+  const resize = () =>
+    api.resize(
+      (root.dataset.compact === 'true' ? 140 : root.dataset.result === 'true' ? 400 : 270) +
+        (history.hidden ? 0 : 260),
+    );
+  const sizing = new MutationObserver(resize);
+  sizing.observe(root, { attributes: true, attributeFilter: ['data-result', 'data-compact'] });
+  sizing.observe(history, { attributes: true, attributeFilter: ['hidden'] });
+  q('.compact').hidden = false;
+  q('.compact').onclick = () => {
+    const compact = root.dataset.compact !== 'true';
+    root.dataset.compact = String(compact);
+    root.dataset.expanded = String(!compact);
+    q('.compact').setAttribute('aria-label', compact ? 'Restore' : 'Minimize');
+    q('.stack').hidden = compact;
+    history.hidden = true;
+  };
+  slider.value = localStorage.getItem('sensitivity') ?? 75;
+  slider.oninput = () => {
+    localStorage.setItem('sensitivity', slider.value);
+    q('#sensitivity-value').textContent = slider.value;
+  };
+  slider.oninput();
+  q('.sensitivity').hidden = false;
+  function silence() {
+    authorized.clear();
+    root.dataset.speech = 'interrupted';
+    pending.length = 0;
+    if (output) {
+      output.onended = null;
+      output.stop();
+      output.disconnect();
+      output = null;
+    }
+  }
+  function release() {
+    generation++;
+    starting = false;
+    processor?.disconnect();
+    processor = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    silence();
+    ctx?.close();
+    ctx = null;
+    root.style.setProperty('--level', 0);
+    root.dataset.state = 'disconnected';
+    status('Tap to talk');
+  }
+  async function end() {
+    release();
+    await api.call(false);
+  }
+  function play() {
+    if (!ctx || output || !pending.length || muted) return;
+    const { rate, pcm, final, speech } = pending.shift();
+    const samples = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+    const buffer = ctx.createBuffer(1, samples.length, rate);
+    buffer.copyToChannel(samples, 0);
+    output = ctx.createBufferSource();
+    output.buffer = buffer;
+    output.connect(ctx.destination);
+    root.dataset.speech = 'playing';
+    output.onended = () => {
+      output.disconnect();
+      output = null;
+      if (final) {
+        authorized.delete(speech);
+        root.dataset.speech = 'ended';
+        root.dataset.state = 'listening';
+        status('Listening');
+      }
+      play();
+    };
+    root.dataset.state = 'speaking';
+    status('Speaking');
+    output.start();
+  }
+  async function begin() {
+    if (starting || stream) return;
+    const gen = ++generation;
+    starting = true;
+    muted = false;
+    q('.mute').setAttribute('aria-pressed', 'false');
+    status('Connecting');
+    try {
+      await api.call(true);
+      if (generation !== gen) return;
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true },
+      });
+      if (generation !== gen) {
+        media.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = media;
+      ctx = new AudioContext();
+      await ctx.resume();
+      if (generation !== gen) return;
+      let chunks = [],
+        speech = 0,
+        quiet = 0;
+      const rate = ctx.sampleRate;
+      processor = ctx.createScriptProcessor(2048, 1, 1);
+      processor.onaudioprocess = (e) => {
+        if (generation !== gen) return;
+        const samples = e.inputBuffer.getChannelData(0);
+        const power = Math.sqrt(samples.reduce((s, x) => s + x * x, 0) / samples.length);
+        const talking = power > 0.002 + (100 - Number(slider.value)) * 0.00026;
+        root.style.setProperty('--level', Math.min(1, power * 10));
+        chunks.push(Int16Array.from(samples, (x) => Math.round(32767 * Math.max(-1, Math.min(1, x)))));
+        if (talking) {
+          speech += samples.length;
+          quiet = 0;
+          if (speech > rate * 0.13) {
+            silence();
+            root.dataset.state = 'user';
+            status('Listening');
+          }
+        } else {
+          quiet += samples.length;
+          if (!speech && chunks.length > 6) chunks.shift();
+        }
+        if ((speech && quiet > rate * 0.52) || chunks.length * samples.length > rate * 150) {
+          if (speech > rate * 0.2) {
+            const pcm = new Int16Array(chunks.length * samples.length);
+            chunks.forEach((c, i) => pcm.set(c, i * samples.length));
+            root.dataset.state = 'thinking';
+            status('Working');
+            api
+              .utterance(new Uint8Array(pcm.buffer), rate, steer)
+              .catch(() => status('Audio was not accepted'));
+            steer = null;
+          }
+          chunks = [];
+          speech = quiet = 0;
+        }
+      };
+      ctx.createMediaStreamSource(stream).connect(processor);
+      processor.connect(ctx.destination);
+      stream.getAudioTracks()[0].onended = end;
+      root.dataset.state = 'listening';
+      status('Listening');
+    } catch (e) {
+      if (generation !== gen) return;
+      await end();
+      status(e.name === 'NotAllowedError' ? 'Microphone access denied' : 'Voice setup unavailable');
+    } finally {
+      if (generation === gen) starting = false;
+    }
+  }
+  orb.onclick = () => (stream || starting ? end() : begin());
+  q('.mute').disabled = q('.pause').disabled = false;
+  q('.mute').title = 'Mute and release microphone';
+  q('.mute').onclick = () => {
+    if (muted || (!stream && !starting)) {
+      begin();
+      return;
+    }
+    muted = true;
+    release();
+    api.release();
+    q('.mute').setAttribute('aria-pressed', 'true');
+    status('Muted');
+  };
+  q('.pause').title = 'Pause and stop tasks';
+  q('.pause').onclick = orb.onclick;
+  q('.close').hidden = false;
+  q('.close').onclick = end;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') end();
+  });
+  window.addEventListener('pagehide', release);
+  document.addEventListener('click', (e) => {
+    const { command, task } = e.target.dataset;
+    if (command === 'steer') {
+      silence();
+      steer = task;
+      status('Listening for a correction');
+    }
+    if (command === 'cancel') {
+      silence();
+      api.cancel(task);
+    }
+    if (command === 'repeat') {
+      silence();
+      api.repeat(task);
+    }
+  });
+  api.onVoice((kind, data) => {
+    if (kind === 'ready') {
+      root.dataset.ready = 'true';
+      if (!stream && !starting && !muted) status('Ready to talk');
+    }
+    if (kind === 'toggle') return orb.onclick();
+    if (kind === 'interrupt') return silence();
+    if (kind === 'error') {
+      root.dataset.state = 'error';
+      return status(data);
+    }
+    if (kind === 'heard' || kind === 'dialogue') {
+      q('.heard-line').textContent = data;
+      q('.heard-line').hidden = false;
+    }
+    if (kind === 'synthesizing' && ctx && !muted) authorized.add(data);
+    if (kind === 'audio' && ctx && !muted && authorized.has(data.speech)) {
+      pending.push(data);
+      play();
+    }
+  });
+  status('Tap to talk');
+})();

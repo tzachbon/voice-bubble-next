@@ -1,29 +1,30 @@
-# Implementation status
+# Windows development evidence
 
-## Reference checks, 2026-12-20
+**Partial.** Windows x64 now has a local voice and navigation path. The bundle uses the original bubble. The public CI build is still a shell preview. Neither Mac runtime nor any release is accepted. Intel remains an independent release gate.
 
-Handoff source check: 117 files passed. Profile check passed. Archive check confirmed public archived source and tag. Positive controls: 56/56 accepted. Negative controls: 56/56 rejected with expected exit 1. Legacy baseline: exactly 07, 11 and 14 failed. Legacy reference suites: 72/72 passed. These establish reference integrity only.
+## What runs
 
-## Upstream evaluation
+The companion opens a single Chromium microphone stream after call activation. Local Freefall speech recognition produces a final transcript. Freefall's SQLite TaskStore allocates and activates goals, retains corrections and records dispatch before the native operation. A private process runs the upstream Brain loop with a pinned local model, dry run disabled and a live executor. Its provider receives the whole goal and the current accessibility table. It can choose the next observed destination and return a literal finding. No fixture names or answers are embedded in the worker.
 
-Freefall upstream main inspected at `67d375713405aab12cea4bc5eadab121d822af71`. The previously bundled 0.3.0 source was read in place, never modified or copied into this repository. Its `Brain.run` owns planning, dispatch, next observation and verification. Its session exposes `input.text.append`, `run_task`, `task_status`, `stop` and task activation. The inspected session stop marks the current task done. It does not establish the required durable same-goal revision/steer API. A Python wrapper constraining the model to host-picked actions would repeat the legacy defect and is not implemented.
+The Windows adapter addresses an exact HWND, PID, process creation time and UIA path. The upstream client examined for this integration used a topmost application binding. That could select another document. The adapter uses SelectionItem instead of global pointer input. A second UIA query must find the same selected control and stable, newly visible unique text. The verifier confirms that text was observed. It cannot prove arbitrary semantic relevance or delivery. The model does not have a renderer IPC channel.
 
-The upstream README states Windows/Linux preview and macOS Apple Silicon only. Intel macOS cannot be claimed supported from this package. The new host's build configuration alone does not establish runtime compatibility.
+A correction invalidates the old generation, cancels interruptible work, waits for any pending native operation to settle and starts a new Brain run on the same goal with fresh evidence. An independent spoken question can be answered during that wait. Ambiguous navigation, unavailable evidence or a missing model cannot produce verified status. An interrupted database item is logged as unknown and closed on restart without automatic replay. Resumption and post-crash reconciliation are incomplete.
 
-Design references: https://openskydive.ai/ecosystem/ distinguishes background execution, live steering and guidance. https://github.com/kaanarici/clanker uses a native macOS background driver and a shared visual layer. Neither is evidence of equivalent Windows capability. No code copied from either.
+## Observations and limitations
 
-## Product evidence
+The baseline failed to act in either fixture. A steering trial selected both views twice, so the adapter now remembers visited controls within a revision. Another trial turned a factual question into a second desktop task. A later close-during-transcription trial changed the target after call termination. The overlap and stop probes guard those failures. The UIA tests reject duplicate labels, stale selections and actions outside named navigation groups.
 
-See `npm test` for event projection regressions and `npm run test:ui` for actual renderer interaction with synthetic task events. No live model inference, native action, output audio, clean install, two-monitor overlay or independent target readback has passed yet. All 56 full product checks remain unaccepted.
+An intermediate private installation on Windows build 26200 completed the two-app, steering, concurrent question, combined and lost-window probes. The combined test delayed native settlement deliberately. The captured audio contained the answer to a general question followed by the revised discussion's two facts. The two separate warm calls observed the following times in milliseconds from the last detected speech block.
 
-## Publication and remaining work
+| Fixture | Selection / content event | Confirmed text | First finding audio |
+|---|---:|---:|---:|
+| WPF tabs | 2331 | 2672 | 5049 |
+| Windows Forms list | 1914 | 2236 | 4629 |
 
-The owner explicitly authorized MIT publication of the selected bar/orb source on 2026-12-20. This resolves the rights hold in the original handoff. Only selected presentation sources were imported. Server code and local-only material remain excluded.
+These single samples used Whisper small quantized, Qwen3-VL 4B Instruct and Kokoro af_heart. They carry no metered API cost. Hardware and energy costs were not measured. On this workload synthesis and recognition account for most of the delay. No 20-pair performance or quality comparison is available.
 
-19 projection/preference/overlay tests pass. A mutation removing the observation revision check was initially missed, exposing insufficient test isolation. Added a direct mismatched-revision test: the isolated mutation now fails with exit 1 and restored code passes with exit 0. Electron UI tests exercise the settings prototype and original bubble with synthetic events, capture both, and check task history selection and result copying. These are renderer checks, not the requested end-to-end slice.
+Independent observations come from disposable targets, virtual microphone input, a second transcription process using the same recognizer model and a tap before muted OS output. The observer records the requested clipboard write in memory. No real recipient, desktop document, physical speaker, hotkey owner or existing media session participates. This is installed **offscreen** evidence. It establishes neither clean-account acceptance nor audible hardware delivery. The production guide is wired to observed geometry with display, visibility and expiry guards. Visible multi-monitor behavior and focus preservation remain unverified.
 
-Dependency audit currently reports 13 development dependency findings (12 moderate, 1 high) in electron-builder's transitive tree. The compatible audit fix did not resolve them. Production dependencies have no reported findings. Packaging is not accepted until build dependency risk is resolved or explicitly evaluated.
+## Open gates
 
-No actual voice, native operator, click-through overlay, independent target observer, installed build, or model performance result is claimed. These require substantial implementation, not merely additional testing.
-
-Windows x64 unpacked preview packaging completed with `npm run dist -- --win --dir`. It was not installed or operated. No release was published.
+See [all 56 checks](VERIFICATION.md). The current evidence excludes general desktop and browser operation, delivery, controlled selection edits, long dictation, user memory, provider switching, permission onboarding, complete diagnostic capture, physical input and output, clean automated provisioning and macOS. Dependency and binary redistribution review remains open. Keep builds private until those gates are addressed.

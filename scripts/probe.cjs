@@ -1,0 +1,227 @@
+'use strict';
+// External observer. The fixture reports its own selection and visible text over stdout.
+const { spawn, execFileSync } = require('node:child_process');
+const { createInterface } = require('node:readline');
+const { mkdtempSync, writeFileSync, readFileSync } = require('node:fs');
+const path = require('node:path'),
+  os = require('node:os'),
+  assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const revision =
+  execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() +
+  (execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() ? '-dirty' : '');
+function identity() {
+  const exe = process.env.VBN_EXE;
+  const files = {};
+  if (exe) {
+    for (const name of [
+      path.basename(exe),
+      'resources/app.asar',
+      'resources/worker/companion.py',
+      'resources/worker/operator_loop.py',
+      'resources/worker/windows_target.py',
+      'resources/models.json',
+    ]) {
+      files[name] = createHash('sha256')
+        .update(readFileSync(path.join(path.dirname(exe), name)))
+        .digest('hex');
+    }
+  }
+  return { revision, mode: 'offscreen', packaged: !!exe, files, platform: os.release() };
+}
+async function trial(layout) {
+  const redirect = ['steer', 'combined'].includes(layout);
+  const question = ['overlap', 'combined'].includes(layout);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vbn-probe-'));
+  writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ ...identity(), layout }, null, 2));
+  const target = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-STA',
+      '-File',
+      path.resolve(__dirname, layout === 'list' ? 'inbox.ps1' : 'discussion.ps1'),
+      dir,
+      layout,
+    ],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  const events = [];
+  let app;
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Probe timeout')), 120000);
+      const finish = (code) => {
+        clearTimeout(timer);
+        code ? reject(Error('Child exited ' + code)) : resolve();
+      };
+      target.once('exit', () => finish(1));
+      createInterface({ input: target.stdout }).on('line', (line) => {
+        const e = JSON.parse(line);
+        events.push(e);
+        if (!e.handle || app) return;
+        const env = { ...process.env, VBN_PROBE: dir, APPDATA: dir, VBN_SCENARIO: layout };
+        delete env.ELECTRON_RUN_AS_NODE;
+        app = spawn(
+          process.execPath,
+          [
+            path.resolve(__dirname, 'observe.cjs'),
+            '--target-window=' + e.handle,
+            '--trace-operator',
+            '--no-shortcut',
+            '--use-fake-device-for-media-stream',
+            '--use-file-for-fake-audio-capture=' + path.join(dir, 'request.wav') + '%noloop',
+            '--mute-audio',
+          ],
+          { env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+        );
+        createInterface({ input: app.stdout }).on('line', (line) => {
+          if (line.startsWith('OBS ')) events.push(JSON.parse(line.slice(4)));
+        });
+        app.once('exit', (code) => finish(code ?? 1));
+      });
+    });
+    assert.equal(events[0].index, 0);
+    const trace = readFileSync(path.join(dir, 'profile', 'operator.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(JSON.parse);
+    if (layout === 'stop') {
+      assert.ok(trace.some((e) => e.kind === 'speech-accepted'));
+      assert.ok(events.some((e) => e.release));
+      assert.deepEqual(
+        events.filter((e) => Number.isInteger(e.index)).map((e) => e.index),
+        [0],
+      );
+      assert.ok(!trace.some((e) => ['submitted', 'dispatch', 'audio'].includes(e.kind)));
+      return;
+    }
+    const bound = trace.filter((e) => e.kind === 'bound');
+    assert.ok(bound.length && bound.every((e) => e.live && e.owner === 'freefall.brain.loop'));
+    const submission = trace.find((e) => e.kind === 'submitted');
+    const fixture = events.find((e) => e.handle);
+    assert.equal(submission.pid, fixture.pid);
+    assert.equal(Number(submission.target), fixture.handle);
+    assert.ok(
+      trace.some(
+        (e) =>
+          e.kind === 'decision' && e.model === require('../models.json').artifacts[1].name && e.tokens > 0,
+      ),
+    );
+    assert.ok(!trace.some((e) => e.kind === 'geometry'), 'Offscreen target received an overlay');
+    assert.equal(trace.filter((e) => e.kind === 'submitted').length, 1);
+    assert.equal(trace.filter((e) => e.kind === 'dispatch').length, redirect ? 2 : 1);
+    assert.deepEqual(
+      events.filter((e) => Number.isInteger(e.index)).map((e) => e.index),
+      redirect ? [0, 1, 2] : [0, 1],
+    );
+    if (layout === 'lost') {
+      assert.ok(events.some((e) => e.work === 'Task unknown' && !e.card));
+      return;
+    }
+    const end = events.find((e) => e.card);
+    const speechEnd = end.turns[redirect ? 1 : 0].end;
+    assert.ok(end.release);
+    const answers = trace.filter((e) => e.kind === 'answer');
+    assert.equal(answers.length, 1);
+    const audio = trace.filter((e) => e.kind === 'audio' && e.task === answers[0].task);
+    assert.equal(audio.filter((e) => e.final).length, 1);
+    assert.deepEqual(
+      audio.map((e) => e.part),
+      audio.map((_, i) => i),
+    );
+    assert.ok(audio.every((e) => e.revision === answers[0].revision && e.at >= answers[0].at));
+    if (question) {
+      const spoken = trace.find((e) => e.kind === 'dialogue-audio');
+      assert.ok(spoken && spoken.at < events.find((e) => e.index === 1).at);
+      assert.ok(end.first < events.find((e) => e.index === 1).at);
+    }
+    if (redirect) {
+      const steer = trace.find((e) => e.kind === 'steer');
+      const pending = events.find((e) => e.index === 1);
+      assert.ok(steer.at > pending.started && steer.at < pending.at);
+      assert.equal(answers[0].revision, 1);
+      assert.equal(answers[0].task, steer.task);
+      const settle = trace.findIndex((e) => e.kind === 'settled');
+      const fresh = trace.findIndex((e) => e.kind === 'observed' && e.revision === 1);
+      assert.ok(
+        settle > trace.indexOf(steer) &&
+          fresh > settle &&
+          fresh < trace.findIndex((e) => e.kind === 'dispatch' && e.revision === 1),
+      );
+    }
+    assert.ok(trace.some((e) => e.kind === 'readback' && e.match && e.revision === answers[0].revision));
+    events.push({
+      speechEnd,
+      firstEffect: events.filter((e) => Number.isInteger(e.index)).at(-1).at - speechEnd,
+      verified: answers[0].at - speechEnd,
+      firstAudio: end.first - speechEnd,
+      answerAudio: end.finding - speechEnd,
+    });
+    assert.ok(end.finding >= answers[0].at);
+    assert.equal(end.card, events.find((e) => e.index === (redirect ? 2 : 1)).body);
+    assert.equal(end.copied, end.card);
+    assert.ok(end.voiced > 1000);
+    const transcript = execFileSync(
+      path.resolve('artifacts/runtime/Scripts/python.exe'),
+      [
+        '-c',
+        "from freefall.audio.local_speech import Model; import sys, pathlib; print(Model('whisper:small').transcribe(pathlib.Path(sys.argv[1]).read_bytes(), int(sys.argv[2])))",
+        path.join(dir, 'output.pcm'),
+        String(end.rate),
+      ],
+      {
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 45000,
+        env: {
+          ...process.env,
+          PYTHONPATH: path.resolve('artifacts/freefall/src'),
+          FREEFALL_MODELS_DIR: path.resolve('artifacts/models'),
+        },
+      },
+    );
+    events.push({ transcript: transcript.trim() });
+    assert.match(
+      transcript,
+      ['tabs', 'overlap'].includes(layout)
+        ? /Alex.*Thursday.*(?:forty dollars|\$40)/i
+        : /Mira.*Sunday.*noon/i,
+    );
+    if (question) assert.match(transcript, redirect ? /Paris.*Mira/is : /Paris.*Alex/is);
+    return { dir, card: end.copied };
+  } finally {
+    app?.kill();
+    target.kill();
+    writeFileSync(path.join(dir, 'observer.json'), JSON.stringify(events, null, 2));
+    console.log(dir, events);
+  }
+}
+(async () => {
+  if (process.argv[2]) return trial(process.argv[2]);
+  const first = await trial('tabs'),
+    second = await trial('list');
+  const facts = [first, second].flatMap(({ card }) => [
+    card.match(/\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/)?.[0],
+    card.match(/^\w+/)?.[0],
+  ]);
+  const file = path.join(first.dir, '40.json');
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        mode: 'offscreen',
+        revision,
+        runId: path.basename(first.dir),
+        sources: [first.dir, second.dir],
+        observed: { facts },
+      },
+      null,
+      2,
+    ),
+  );
+  console.log('Projection', file);
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

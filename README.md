@@ -1,26 +1,42 @@
 # Voice Bubble Next
 
-Early, incomplete successor. **This is a local renderer and activity-projection preview, not a working voice operator.** It cannot hear speech, execute goals or operate your desktop. The selected original bubble styling and orb source are included under owner-authorized MIT terms, with third-party notices preserved.
+Windows development preview. Ask about a discussion in an app with accessible navigation, redirect the question while the selection is pending and copy or replay the observed text. The companion uses local speech recognition and synthesis. Freefall runs the decision loop. The original bubble, task circles and orb remain in the app.
 
-## Run
+The tested path is narrow. It reads one newly visible text label after a selection. It cannot yet verify arbitrary summaries, compose or send messages, edit documents, perform shell actions or interpret pixels. Use disposable windows for testing. A navigation item can have app-defined side effects. Do not use this preview with sensitive content.
 
-Node 24+, `npm ci`, `npm test`, `npm run test:ui`, `npm start`.
+## Set up Windows x64
 
-The UI test uses an isolated temporary profile and an invisible Electron window. It exercises the actual renderer with synthetic operator and observer events. Screenshots and observations go to ignored `artifacts/`. They are not native operator, microphone, model or voice proof.
+Use Node 24+, Git, uv, Windows PowerShell, and a local Ollama instance with the exact model in [models.json](models.json). The setup downloads Freefall, Python dependencies and speech models. It checks the local planner digest and never falls back to a hosted service. The test profile needs several GB of disk space. Setup assumes an existing local inference server on port 11434. Set `VBN_PORT` to use a different loopback port.
 
-## Implemented
+```powershell
+npm ci
+npm run setup:win
+npm test
+npm run test:worker
+npm run test:ui
+npm start
+```
 
-- Task histories stay separate. Duplicate and stale events are discarded.
-- The display retains at most 100 tasks and 100 history entries per task. Old terminal tasks are evicted first. A fully active 100-task display rejects new entries until space exists. The future transport must surface that refusal.
-- Steering immediately invalidates the displayed revision. Cancelled in-flight actions remain uncertain.
-- The operator cannot set verified status. A separate observation call binds the current action, target and revision to readback.
-- Display geometry handles per-display scale and negative origins. Hidden/obscured targets have no guide. Marks expire and clear on steering, cancellation or permission opt-out.
-- Settings replay is non-destructive. Features default enabled, permission readiness starts untested. No permission is silently granted.
+Wait for readiness, focus a disposable app and press Ctrl+Shift+Space. The shortcut starts or ends a call. On Windows, UI Automation must expose a uniquely named tab or list item in an accessible navigation group. The companion binds the window, process and process creation time for the call. It skips passwords, offscreen elements and text entry fields. Use the task history to change direction or stop. Mute releases the microphone. **End the call** to stop work. Settings contains the guides preference and a prototype onboarding flow. Permission readiness and the other access toggles are incomplete.
 
-The native overlay is not wired. The renderer deliberately does not draw desktop coordinates inside its own window. The exported projection is not an authentication boundary and must remain inside the host. A future worker transport must never expose `observe` to the model or renderer.
+The application keeps the Freefall database in its local profile. It contains spoken goals, corrections and action history. Debug timing events are opt-in with `--trace-operator`. There is no automatic upload or retention manager. Keep the entire profile private.
 
-## Remaining release gates
+## Run the Windows acceptance probes
 
-Freefall-owned durable tasks and steering, generic native adapters and independent observer, local model installation and voice, actual permission probes, full bubble controls, debug retention, installer acceptance and both Mac architectures remain incomplete. No contract row is claimed passed from the checker examples or these synthetic tests.
+```powershell
+npm run install:preview
+$env:VBN_EXE = (Get-Content -Raw artifacts/installed.json | ConvertFrom-Json).executable
+$env:VBN_WARM = '1'
+npm run probe
+npm run probe -- steer
+npm run probe -- overlap
+npm run probe -- combined
+npm run probe -- lost
+npm run probe -- stop
+```
 
-See [STATUS.md](STATUS.md) for upstream findings and current evidence. No legacy installation, private profile, private asset or live service is modified by this project.
+The private installer creates a hashed ZIP and extracts it to a unique per-user directory. It registers no shortcut, service or startup item. To remove it, close the preview and remove only that installation directory. The inference server remains a prerequisite. Public CI packages the preview shell without the private runtime. Do not redistribute the development archive.
+
+The probes create disposable WPF and Windows Forms processes. They start the normal app with an isolated profile, an explicit target window, a prerecorded virtual microphone and no global shortcut. An external observer taps the output before OS mute, transcribes it in another process and checks the native fixture events, copied result, rendered card and microphone release. The test intercepts the clipboard write so existing contents stay intact. It does not test physical speakers, a live microphone, foreground discovery, an OS permission prompt or a clean account. Running without `VBN_EXE` exercises the source checkout. Remove `VBN_WARM` for startup measurements.
+
+Run directories printed by the observer contain synthetic audio, app and trace data. Keep these local. `node scripts/evidence.cjs <run-directory>` derives case projections from completed successful runs. See [verification](VERIFICATION.md) and [status](STATUS.md) for limitations and release gates.

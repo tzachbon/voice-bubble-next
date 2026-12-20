@@ -19,6 +19,15 @@ function render(s){
   q('.work').hidden=!t;if(t)q('.work').textContent=t.state==='verified'?'Result verified':`Task ${t.state}`;
   q('#task-history').replaceChildren();
   if(t){const title=document.createElement('strong');title.textContent=t.title;q('#task-history').append(title);const list=document.createElement('ol');for(const h of t.history){const li=document.createElement('li');li.textContent=`${h.state}: ${h.label}`;list.append(li);}q('#task-history').append(list);}
+  if(t&&window.companion.onVoice){
+    const commands=t.result?['repeat']:['queued','running','attempted','checking'].includes(t.state)?['steer','cancel']:[];
+    for(const command of commands){
+      const button=document.createElement('button');
+      button.textContent=({repeat:'Speak again',cancel:'Stop',steer:'Change direction'})[command];
+      button.dataset.command=command;button.dataset.task=t.id;
+      q('#task-history').append(button);
+    }
+  }
   q('.result').hidden=!t?.result;q('.copy-result').hidden=!t?.result;
   root.dataset.result=String(!!t?.result);
   if(t?.result){q('#result-text').textContent=t.result;q('.copy-result').onclick=async()=>{if(await window.companion.copy(t.id))q('.copy-result').textContent='Copied';};}

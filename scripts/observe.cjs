@@ -1,0 +1,151 @@
+'use strict';
+const { _electron } = require('playwright-core');
+const path = require('node:path'),
+  fs = require('node:fs');
+const dir = process.env.VBN_PROBE;
+const exe = process.env.VBN_EXE;
+(async () => {
+  const profile = path.join(dir, 'profile');
+  const app = await _electron.launch({
+    executablePath: exe || require('electron'),
+    args: [
+      ...(exe ? [] : [path.resolve(__dirname, '..')]),
+      '--start-hidden',
+      '--disable-gpu',
+      '--user-data-dir=' + profile,
+      ...process.argv.slice(2),
+    ],
+    env: process.env,
+    timeout: 30000,
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForLoadState('domcontentloaded');
+    const evaluate = (code) => page.evaluate(code);
+    await app.evaluate(({ clipboard }) => {
+      clipboard.writeText = (text) => {
+        globalThis.copied = text;
+      };
+    });
+    let clicked = false;
+    // Tap the same Web Audio edges that feed the output device, before the OS mute.
+    await evaluate(`{
+        const connect=AudioBufferSourceNode.prototype.connect;
+        window.output=[];
+        window.turns=[];
+        const open=AudioContext.prototype.createMediaStreamSource;
+        AudioContext.prototype.createMediaStreamSource=function(stream){
+          window.mic=stream;
+          const source=open.call(this,stream);
+          const meter=this.createScriptProcessor(2048,1,1);
+          meter.onaudioprocess=e=>{
+            const samples=e.inputBuffer.getChannelData(0);
+            if(samples.some(s=>Math.abs(s)>.025)){
+              const now=Date.now();
+              if(!turns.length||now-turns.at(-1).end>650)turns.push({start:now});
+              turns.at(-1).end=now;
+            }
+          };
+          source.connect(meter);meter.connect(this.destination);
+          return source;
+        };
+        AudioBufferSourceNode.prototype.connect=function(dest,...rest){
+          if(dest===this.context.destination){
+            const tap=this.context.createScriptProcessor(2048,1,1);
+            tap.onaudioprocess=e=>{
+              const samples=e.inputBuffer.getChannelData(0);
+              e.outputBuffer.getChannelData(0).set(samples);
+              if(samples.some(x=>Math.abs(x)>.001)){
+                window.firstOutput??=Date.now();
+                if(!document.querySelector('.result').hidden)window.firstFinding??=Date.now();
+                output.push(...samples);
+              }
+            };
+            tap.connect(dest);
+            this.addEventListener('ended',()=>{
+              if(this.buffer && window.document.querySelector('.result').hidden===false){
+                window.outputRate=this.context.sampleRate;
+              }
+            });
+            return connect.call(this,tap,...rest);
+          }
+          return connect.call(this,dest,...rest);
+        }
+      };void 0`);
+    if (process.env.VBN_WARM)
+      await page.waitForSelector('.bubble[data-ready=true]', { state: 'attached', timeout: 60000 });
+    await evaluate("document.querySelector('.orb').click()");
+    if (process.env.VBN_SCENARIO === 'stop') {
+      await page.waitForFunction(() => document.querySelector('.status span').textContent === 'Working');
+      await evaluate("document.querySelector('.close').click()");
+      await page.waitForFunction(() => !mic.active);
+      await new Promise((resolve) => setTimeout(resolve, 5500));
+      console.log('OBS ' + JSON.stringify({ release: true }));
+      return;
+    }
+    const deadline = Date.now() + 65000;
+    while (Date.now() < deadline) {
+      const ui = await evaluate(
+        "({status:document.querySelector('.status').innerText,work:document.querySelector('.work').textContent,card:document.querySelector('.result').hidden?'':document.querySelector('#result-text').textContent})",
+      );
+      if (process.env.VBN_SCENARIO === 'lost' && ui.work === 'Task unknown' && !ui.card) {
+        console.log('OBS ' + JSON.stringify(ui));
+        return;
+      }
+      if (
+        /denied|unavailable|invalid|cannot|stopped/i.test(ui.status) ||
+        ui.work.includes('not yet available') ||
+        /failed|blocked|unknown/i.test(ui.work)
+      )
+        throw Error(JSON.stringify(ui));
+      if (ui.card) {
+        if (!clicked) {
+          clicked = true;
+          await evaluate("document.querySelector('.copy-result').click()");
+          await page.screenshot({ path: path.join(dir, 'card.png') });
+        }
+        if (
+          await evaluate("!!window.outputRate && document.querySelector('.bubble').dataset.speech==='ended'")
+        ) {
+          const { rate, samples, first, finding } = await evaluate(
+            '({rate:outputRate,samples:output,first:firstOutput,finding:firstFinding})',
+          );
+          fs.writeFileSync(
+            path.join(dir, 'output.pcm'),
+            Buffer.from(
+              Int16Array.from(samples, (x) => Math.round(32767 * Math.max(-1, Math.min(1, x)))).buffer,
+            ),
+          );
+          const copied = await app.evaluate(() => globalThis.copied);
+          const release = await evaluate(`(()=>{
+              const micWasLive=mic.active;
+              document.querySelector('.mute').click();
+              return micWasLive&&!mic.active;
+            })()`);
+          console.log(
+            'OBS ' +
+              JSON.stringify({
+                ...ui,
+                copied,
+                turns: await evaluate('turns'),
+                voiced: (samples.length * 1000) / rate,
+                rate,
+                first,
+                finding,
+                release,
+                at: Date.now(),
+              }),
+          );
+          return;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw Error('No audible result');
+  } finally {
+    await app.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
