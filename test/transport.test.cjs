@@ -67,3 +67,29 @@ test('a correction refers to the task visible when its audio was accepted', (t) 
   api.submit([3, 4], 16000);
   assert.deepEqual(writes.at(-1).focus, { task: 1, revision: 0 });
 });
+
+test('mute and resume cannot change a bound window', (t) => {
+  const { api, writes } = transport(t);
+  api.bind(9);
+  assert.deepEqual(
+    writes.filter((m) => m.op === 'bind').map((m) => m.hwnd),
+    [7],
+  );
+});
+test('a newer observation invalidates a pending verified answer', (t) => {
+  const { event, activity } = transport(t);
+  const model = 'qwen3-vl:4b-instruct';
+  event('submitted', { title: 'read' });
+  event('observed', { observation: 1 });
+  event('bound', { live: true, owner: 'freefall.brain.loop', model });
+  event('decision', { command: 'press', element: 2, model, observation: 1, tokens: 4 });
+  event('dispatch', { action: 'select', element: 2, observation: 1 });
+  event('checking', { action: 'select' });
+  event('observed', { observation: 2 });
+  event('decision', { command: 'done', model, observation: 2, tokens: 6 });
+  event('observed', { observation: 3 });
+  event('readback', { match: true, action: 'select', observation: 3, text: 'Seen' });
+  event('observed', { observation: 4 });
+  event('answer', { action: 'select', observation: 3, text: 'Seen' });
+  assert.notEqual(activity.tasks.get('1').state, 'verified');
+});

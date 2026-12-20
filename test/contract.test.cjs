@@ -26,8 +26,8 @@ test('all 56 release gates have a unique check and cannot silently become green'
     ids,
   );
   assert.equal(new Set(rows.map(([, check]) => check.toLowerCase())).size, 56);
-  const partial = '01 11 16a 16b 17 19 25 26 27 28 32 33b 34 35 41c 41d 41e 41f'.split(' ');
-  const offscreen = ['02', '03', '07', '13b', '18', '40'];
+  const partial = '01 11 16a 16b 17 18 19 25 26 27 28 32 33b 34 35 41c 41d 41e 41f'.split(' ');
+  const offscreen = ['02', '03', '07', '13b', '40'];
   for (const [id, check, status, red] of rows) {
     assert.ok(check?.length > 30, id);
     assert.equal(

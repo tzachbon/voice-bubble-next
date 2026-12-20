@@ -14,6 +14,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     'python.exe',
   );
   if (!fs.existsSync(python)) throw Error('Install the local voice runtime first.');
+  const model = JSON.parse(fs.readFileSync(path.join(base, 'models.json'), 'utf8')).artifacts[1].name;
   const env = {};
   for (const name of [
     'SystemRoot',
@@ -191,10 +192,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         notify('interrupt');
         break;
       case 'bound':
-        b.live =
-          e.live === true &&
-          e.owner === 'freefall.brain.loop' &&
-          e.model === require('../models.json').artifacts[1].name;
+        b.live = e.live === true && e.owner === 'freefall.brain.loop' && e.model === model;
         if (!b.live) {
           phase('blocked', 'No live worker');
           send({ op: 'cancel', task: e.task });
@@ -207,13 +205,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
           b.observation = e.observation;
         return;
       case 'decision':
-        if (
-          b.live &&
-          e.observation === b.observation &&
-          e.model === require('../models.json').artifacts[1].name &&
-          e.tokens > 0
-        )
-          b.decision = e;
+        if (b.live && e.observation === b.observation && e.model === model && e.tokens > 0) b.decision = e;
         return;
       case 'dispatch':
         if (
@@ -270,6 +262,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
           !b.live ||
           !b.match ||
           e.text !== b.match.text ||
+          b.observation !== b.match.seq ||
           e.action !== b.match.action ||
           e.observation !== b.match.seq ||
           !activity.observe({
@@ -315,7 +308,9 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     },
     bind(hwnd) {
       if (!ready && !hwnd) throw Error('Still loading local models');
-      call ??= randomUUID();
+      // Mute only releases the microphone. Resume without rebinding the active call.
+      if (call) return;
+      call = randomUUID();
       send({ op: 'bind', hwnd, owner: process.pid });
     },
     submit(pcm, rate, steer) {

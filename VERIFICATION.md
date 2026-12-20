@@ -16,7 +16,7 @@ Each row is a required check from the product brief. Run Windows checks in dispo
 | 08 | Hold a write and require a concurrent read to finish while a second writer waits. | open | Pending |
 | 09 | Compare identical model digests and matched tasks over at least 20 pairs. Require equal or higher accuracy and no new harm. | open | Pending |
 | 10 | Repeat allowed actions with an inert game-process fixture present and absent. Opt out and require refusal. | open | Pending |
-| 11 | Disable editing, change the planner and restart. Verify other choices survive and there is no game toggle. | partial | Legacy reset on provider change |
+| 11 | Disable editing, change the planner and restart. Require editing off after restart, all other defaults on and no game toggle. | partial | Legacy reset on provider change |
 | 12a | Give a spoken name variant. Resolve one discovered match and ask exactly once for two plausible targets. | open | Pending |
 | 12b | Activate an explicitly requested minimized window. Check its document hash and no new process. | open | Pending |
 | 12c | Induce a wrong launch. Observe recovery via the shell and the correct active window. | open | Pending |
@@ -29,7 +29,7 @@ Each row is a required check from the product brief. Run Windows checks in dispo
 | 16a | Hold the first writer. Observe the second go through queued, running, attempted, checking and verified states. | partial | Pending |
 | 16b | Cancel before dispatch and during uncertain delivery. Expect cancelled then unknown with no retry. | partial | Stop during recognition still selected the target |
 | 17 | Lose a media target after selection. Confirm the original tab after rebind or report unknown without repeating. | partial | Pending |
-| 18 | Drop speech once and independently transcribe the recovered PCM. Require one answer without new execution. Run the drop probe. | offscreen | Dropped first playback timed out |
+| 18 | Drop the first speech request and independently transcribe the recovered PCM. Require one answer without new execution. The drop probe only drops playback. | partial | Dropped first playback timed out |
 | 19 | Interrupt narration, ask again and mute. Check that work survives and that no stale audio plays. | partial | Pending |
 | 20 | Insert saved Markdown. Compare bytes at the destination and verify no outgoing event. | open | Pending |
 | 21a | Authorize delivery to an existing disposable thread. Verify a single matching outgoing ID, account and body. | open | Pending |
@@ -44,11 +44,11 @@ Each row is a required check from the product brief. Run Windows checks in dispo
 | 29 | Inspect license and model inventory, source and Windows and both Mac packages against the tested revision. | open | Pending |
 | 30 | Provision a clean host, disconnect networking and verify local speech, reasoning and image inference with no remote calls. | open | Pending |
 | 31 | Verify a subscription voice session independently of local and compatible planners. Reject an ineligible account. | open | Pending |
-| 32 | Enumerate registered capabilities. Verify all enabled by default, debug off and isolated persistence after restart. | partial | Pending |
-| 33a | Deny then grant screen access. Require an actual frame before success and test withdrawal. Test withdrawal, regrant and explicit opt-out. | open | Pending |
-| 33b | Deny then grant microphone access. Require PCM before success and test withdrawal. Test withdrawal, regrant and explicit opt-out. | partial | Pending |
-| 33c | Deny then grant input access. Require a fixture change and independent readback, then revoke. Test withdrawal, regrant and explicit opt-out. | open | Pending |
-| 33d | Deny then grant browser access. Require disposable tab readback and retest after withdrawal. Test withdrawal, regrant and explicit opt-out. | open | Pending |
+| 32 | Enumerate registered capabilities. Verify all enabled by default, debug off, editing off after opt-out and all other options still on after restart. | partial | Pending |
+| 33a | Deny then grant screen access. Require an actual frame before success and test withdrawal. Test withdrawal, regrant, opt-out and re-enabling without changing other preferences. | open | Pending |
+| 33b | Deny then grant microphone access. Require PCM before success and test withdrawal. Test withdrawal, regrant, opt-out and re-enabling without changing other preferences. | partial | Pending |
+| 33c | Deny then grant input access. Require a fixture change and independent readback, then revoke. Test withdrawal, regrant, opt-out and re-enabling without changing other preferences. | open | Pending |
+| 33d | Deny then grant browser access. Require disposable tab readback and retest after withdrawal. Test withdrawal, regrant, opt-out and re-enabling without changing other preferences. | open | Pending |
 | 34 | Exercise settings, task expansion, mute, pause, resume, compact and close. Count live microphone tracks. | partial | Pending |
 | 35 | Replay onboarding, cancel and complete. Verify settings, one shortcut owner and no lingering mic tracks. | partial | Pending |
 | 36 | Compare clean and debug profiles. Check retention, exclusions, absence of uploads and artifact privacy. | open | Pending |

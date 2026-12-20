@@ -6,7 +6,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 function hashes(dir) {
-  const files = ['observer.json', 'profile/operator.jsonl', 'build.json', 'output.pcm', 'card.png'];
+  const files = [
+    'observer.json',
+    'profile/operator.jsonl',
+    'build.json',
+    'output.pcm',
+    'finding.pcm',
+    'card.png',
+  ];
   const layout = JSON.parse(fs.readFileSync(path.join(dir, 'build.json'), 'utf8')).layout;
   if (['combined', 'overlap'].includes(layout)) files.push('early.pcm');
   return Object.fromEntries(
@@ -44,6 +51,22 @@ function validate(layout, events, trace) {
   assert.ok(task.call && task.session && task.turn && task.task);
   assert.ok(trace.some((e) => e.kind === 'speech-accepted' && e.turn === task.turn && e.call === task.call));
   for (const e of trace) {
+    if (
+      [
+        'submitted',
+        'bound',
+        'decision',
+        'observed',
+        'dispatch',
+        'checking',
+        'readback',
+        'answer',
+        'audio',
+        'steer',
+        'settled',
+      ].includes(e.kind)
+    )
+      assert.equal(e.task, task.task, e.kind);
     if (e.task != null) assert.equal(e.task, task.task);
     if (e.task != null || e.kind === 'dialogue-audio') {
       assert.equal(e.call, task.call);
@@ -75,7 +98,41 @@ function validate(layout, events, trace) {
   const observed = trace.find(
     (e) => e.kind === 'readback' && e.match && e.task === answer.task && e.revision === answer.revision,
   );
-  assert.ok(observed && observed.at <= answer.at && answer.at <= result.finding);
+  assert.ok(
+    observed && visible.at(-1).at <= observed.at && observed.at <= answer.at && answer.at <= result.finding,
+  );
+  const current = trace.filter((e) => e.task === task.task && e.revision === answer.revision);
+  const dispatch = current.find((e) => e.kind === 'dispatch' && e.action === answer.action);
+  const press = current.find(
+    (e) =>
+      e.kind === 'decision' &&
+      e.command === 'press' &&
+      e.observation === dispatch.observation &&
+      e.element === dispatch.element,
+  );
+  const done = current.find(
+    (e) =>
+      e.kind === 'decision' &&
+      e.command === 'done' &&
+      e.observation > dispatch.observation &&
+      e.observation < observed.observation,
+  );
+  const frames = current.filter((e) => e.kind === 'observed');
+  assert.ok(press && done && frames.at(-1).observation === observed.observation);
+  const chain = [
+    frames.find((e) => e.observation === press.observation),
+    press,
+    dispatch,
+    frames.find((e) => e.observation === done.observation),
+    done,
+    frames.at(-1),
+    observed,
+    answer,
+  ];
+  for (const [i, e] of chain.entries()) {
+    assert.ok(e && e.target === task.target && e.pid === task.pid);
+    if (i) assert.ok(current.indexOf(e) > current.indexOf(chain[i - 1]));
+  }
   assert.ok(
     observed.action === answer.action &&
       observed.observation === answer.observation &&
@@ -94,14 +151,24 @@ function validate(layout, events, trace) {
     trace.filter((e) => e.kind === 'audio').every((e) => e.revision === answer.revision && e.at >= answer.at),
   );
   assert.equal(trace.filter((e) => e.kind === 'audio' && e.final).length, 1);
-  const { transcript, early } = events.find((e) => e.transcript);
+  const { transcript, early, finding } = events.find((e) => e.transcript);
   const alex = ['tabs', 'overlap', 'drop'].includes(layout);
-  assert.match(transcript, alex ? /Alex.*Thursday.*(?:forty dollars|\$40)/is : /Mira.*Sunday.*noon/is);
+  const normalize = (s) =>
+    s
+      .toLowerCase()
+      .replace(/\$40(?![\d.,]*\d)/g, 'forty dollars')
+      .replace(/\bmove\b/g, 'moved')
+      .replace(/[.,!?]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  assert.equal(normalize(finding), normalize(result.card));
+  assert.ok(normalize(transcript).endsWith(normalize(result.card)));
   assert.doesNotMatch(transcript, alex ? /Mira|Sunday/i : /Alex|Thursday/i);
   assert.equal(transcript.match(alex ? /Thursday/gi : /Sunday/gi)?.length, 1);
   if (question) {
     const reply = trace.find((e) => e.kind === 'dialogue-audio');
     assert.match(early, /\bParis\b/i);
+    assert.doesNotMatch(early, /\b(Alex|Thursday|Mira|Sunday|noon)\b/i);
     assert.ok(
       reply.at >= result.turns.at(-1).end && reply.at <= result.first && result.first < visible[1].at,
     );
@@ -161,13 +228,6 @@ function project(dir) {
       ]),
     };
   }
-  if (layout === 'drop')
-    projection['18'] = {
-      msVoiced: result.voiced,
-      answerCount: transcript.match(/Thursday/gi).length,
-      inspections: visible.length - 1,
-      audioText: transcript,
-    };
   return projection;
 }
 

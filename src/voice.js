@@ -67,6 +67,7 @@
     status('Tap to talk');
   }
   async function end() {
+    steer = null;
     release();
     await api.call(false);
   }

@@ -186,6 +186,10 @@ async function trial(layout) {
         },
       );
     const transcript = transcribe('output.pcm').trim();
+    const output = readFileSync(path.join(dir, 'output.pcm'));
+    const offset = end.blocks.filter((b) => b.at < answers[0].at).at(-1)?.end || 0;
+    writeFileSync(path.join(dir, 'finding.pcm'), output.subarray(offset * 2));
+    const finding = offset ? transcribe('finding.pcm').trim() : transcript;
     let early;
     if (question) {
       const boundary = events.find((e) => e.index === 1).at;
@@ -198,7 +202,7 @@ async function trial(layout) {
       early = transcribe('early.pcm').trim();
     }
     delete end.blocks;
-    events.push({ transcript, early });
+    events.push({ transcript, early, finding });
     const evidence = require('./evidence.cjs');
     evidence.validate(layout, events, trace);
     writeFileSync(path.join(dir, 'observer.json'), JSON.stringify(events, null, 2));

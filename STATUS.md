@@ -28,3 +28,13 @@ Independent observations come from disposable targets, virtual microphone input,
 ## Open gates
 
 See [all 56 checks](VERIFICATION.md). The current evidence excludes general desktop and browser operation, delivery, controlled selection edits, long dictation, user memory, provider switching, permission onboarding, complete diagnostic capture, physical input and output, clean automated provisioning and macOS. Dependency and binary redistribution review remains open. Keep builds private until those gates are addressed.
+
+### Review controls
+
+![Synthetic conversation result in the Windows bubble after steering](docs/combined-call.png)
+
+This 540 × 400 development capture is from the combined probe. The second spoken question was answered before the original native operation settled. The copied result shows the revised discussion. Capture uses the application window only. The final package needs independent confirmation after any changes.
+
+The observer also checks the selected-view event precedes readback, compares speech after verification to the card, and transcribes the pre-settlement segment separately. A dropped playback start tests the local PCM watchdog. Dropping the upstream speech request remains a separate case. Call IDs, model decisions and observations are checked at the host boundary. Mute preserves the existing call binding.
+
+Development dependency audit still reports 12 moderate findings and one high finding in the build tree. The production npm audit reported no findings. Python, binaries and model redistribution remain separate gates.

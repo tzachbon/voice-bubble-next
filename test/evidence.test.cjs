@@ -18,15 +18,19 @@ function example() {
     { index: 0 },
     { index: 1, at: 200, body: result.card },
     result,
-    { transcript: 'Paris. ' + result.card, early: 'The capital is Paris.' },
+    { transcript: 'Paris. ' + result.card, early: 'The capital is Paris.', finding: result.card },
   ];
   const trace = [
     { kind: 'speech-accepted' },
     { kind: 'submitted', at: 35 },
     { kind: 'bound', owner: 'freefall.brain.loop', live: true },
-    { kind: 'decision', command: 'press', tokens: 5 },
-    { kind: 'dispatch', action: 'a' },
+    { kind: 'observed', observation: 1 },
+    { kind: 'decision', command: 'press', tokens: 5, observation: 1, element: 2 },
+    { kind: 'dispatch', action: 'a', observation: 1, element: 2 },
     { kind: 'dialogue-audio', task: null, at: 111 },
+    { kind: 'observed', observation: 2 },
+    { kind: 'decision', command: 'done', observation: 2, tokens: 14 },
+    { kind: 'observed', observation: 3 },
     { kind: 'readback', match: true, observation: 3, action: 'a', at: 208 },
     { kind: 'answer', observation: 3, action: 'a', at: 210 },
     { kind: 'audio', at: 300, final: true },
@@ -38,6 +42,20 @@ test('evidence rejects failed runs, unrelated speech, stale tasks and late dialo
   const { events, trace } = example();
   validate('overlap', events, trace);
   for (const change of [
+    ({ events }) => (events.at(-1).finding = events.at(-1).finding.replace('forty dollars', '$400')),
+    ({ events }) => (events.at(-1).early += ' ' + events.at(-1).finding),
+    ({ events }) => (events.at(-1).finding = 'Here you go'),
+    ({ events }) => (events.find((e) => e.index === 1).at = 350),
+    ({ trace }) => (trace.find((e) => e.kind === 'dispatch').task = null),
+    ({ trace }) =>
+      trace.forEach((e) => {
+        if (['answer', 'audio', 'readback'].includes(e.kind)) delete e.task;
+      }),
+    ({ trace }) =>
+      trace.splice(
+        trace.findIndex((e) => e.command === 'done'),
+        1,
+      ),
     ({ events }) => (events.at(-1).early = 'I am working.'),
     ({ events }) => (events.at(-1).transcript = 'Paris. I am working.'),
     ({ trace }) => (trace.find((e) => e.kind === 'answer').task = 2),
