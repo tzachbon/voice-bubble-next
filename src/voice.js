@@ -60,6 +60,7 @@
   }
   function release() {
     generation++;
+    steer = null;
     starting = false;
     processor?.disconnect();
     processor = null;
@@ -250,23 +251,29 @@
     if (e.key === 'Escape') end();
   });
   window.addEventListener('pagehide', release);
+  function disarm() {
+    discardCorrection?.();
+    steer = null;
+    if (stream && !output) status('Listening');
+  }
+  api.subscribe(({ tasks }) => {
+    if (!steer) return;
+    const target = tasks.find((t) => t.id === steer);
+    if (!target || !['queued', 'running', 'attempted', 'checking'].includes(target.state)) disarm();
+  });
   document.addEventListener('click', async (e) => {
     const { command, task } = e.target.dataset;
     if (command === 'steer') {
-      silence(true);
+      if (!stream || starting) return status(muted ? 'Unmute to change direction' : 'Wait for microphone');
       steer = task;
       status('Listening for a correction');
     }
     if (command === 'cancel') {
-      silence(true);
-      if (steer === task) {
-        discardCorrection?.();
-        steer = null;
-        if (stream) status('Listening');
-      }
+      if (steer === task) disarm();
       api.cancel(task);
     }
     if (command === 'repeat') {
+      if (starting) return status('Wait for microphone before replaying');
       if (muted) return status('Unmute to replay');
       silence(true);
       const gen = generation;

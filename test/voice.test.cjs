@@ -15,7 +15,9 @@ function renderer() {
   };
   const track = { stop: () => events.push('stop') };
   const api = {
-    cancel() {},
+    cancel(id) { events.push({cancel:id}); },
+    publish() {},
+    subscribe(fn) { this.publish = fn; },
     utterance: async (_pcm, _rate, correction) => events.push({ correction }),
     onVoice(fn) {
       this.send = fn;
@@ -84,6 +86,33 @@ test('idle mute and pause cannot activate voice', async () => {
     await new Promise(setImmediate);
     assert.ok(!events.includes('call') && !events.includes('open'));
   }
+});
+test('a completed task releases an unused correction before the next question', async () => {
+  const { events, q, api, document } = renderer();
+  await q('.orb').onclick();
+  await document.click({ target: { dataset: { command:'steer', task:'1' } } });
+  api.publish({ tasks:[{id:'1',state:'verified'}] });
+  for (const level of [.5,.5,0,0,0,0,0])
+    api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}});
+  assert.deepEqual(events.at(-1), {correction:null});
+});
+test('task-specific Stop never interrupts a concurrent question', async () => {
+  const { events, q, document } = renderer();
+  await q('.orb').onclick();
+  events.length = 0;
+  await document.click({ target: { dataset: { command:'cancel', task:'1' } } });
+  assert.deepEqual(events, [{cancel:'1'}]);
+});
+test('replay cannot replace a starting call or release its target', async () => {
+  const { events, api, document } = renderer();
+  let proceed;
+  api.call = () => new Promise(resolve => {proceed = resolve;});
+  const opening = api.send('toggle', 'activation');
+  await document.click({target:{dataset:{command:'repeat', task:'1'}}});
+  proceed();
+  await opening;
+  assert.ok(!events.includes('repeat') && events.includes('open'));
+  assert.equal(events.filter(e=>e==='context').length,1);
 });
 test('stop discards an in-progress correction including its tail', async () => {
   const { events, q, api, document } = renderer();
