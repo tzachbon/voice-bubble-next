@@ -92,12 +92,18 @@ test('a readback without matching model and observation events is insufficient',
   event('answer', { text: 'other' });
   assert.notEqual(activity.tasks.get('1').state, 'verified');
 });
-test('a correction refers to the task visible when its audio was accepted', (t) => {
+test('a correction keeps the captured task and revision or loses desktop focus', (t) => {
   const { event, api, writes } = transport(t);
   event('submitted', { title: 'read' });
   event('bound', { live: true, owner: 'freefall.brain.loop', model: 'qwen3-vl:4b-instruct' });
-  api.submit([3, 4], 16000);
+  api.submit([3, 4], 16000, null, { task: '1', revision: 0 });
   assert.deepEqual(writes.at(-1).focus, { task: 1, revision: 0 });
+  for (const captured of [null, { task: '2', revision: 0 }, { task: '1', revision: 1 }]) {
+    api.submit([3, 4], 16000, null, captured);
+    assert.equal(writes.at(-1).focus, null);
+  }
+  api.submit([3, 4], 16000, '2', { task: '1', revision: 0 });
+  assert.equal(writes.at(-1).focus, null);
 });
 
 test('mute and resume cannot change a bound window', (t) => {
@@ -144,4 +150,33 @@ test('verified readback retains the full label beyond the short status limit', (
   assert.equal(activity.tasks.get('1').state, 'verified');
   assert.equal(activity.tasks.get('1').result, text);
   assert.ok(notifications.includes('audio'));
+});
+
+test('current dialogue synthesis failures surface without a task or a result card', (t) => {
+  const { event, notifications } = transport(t);
+  event('silent', { task: null, call: 'retired' });
+  event('silent', { task: null });
+  assert.deepEqual(notifications, ['error']);
+});
+
+test('a replacement worker can replay only the selected retained result', (t) => {
+  const { api, activity, event, notifications, writes } = transport(t);
+  activity.accept({ task: '9', seq: 0, revision: 0, title: 'Old result', type: 'submitted' });
+  Object.assign(activity.tasks.get('9'), { state: 'verified', result: 'Retained facts' });
+  for (const connected of [true, false]) {
+    if (!connected) api.end();
+    notifications.length = 0;
+    assert.equal(api.repeat('9'), true);
+    const {call} = writes.at(-1);
+    const packet = { call, task: 9, pcm: 'AA==' };
+    event('audio', { ...packet, revision: 3 });
+    event('audio', { ...packet, task: 8 });
+    event('audio', { ...packet, final: true });
+    event('audio', packet);
+    assert.deepEqual(notifications, ['audio']);
+    assert.equal(api.repeat('9'), true);
+    api.interrupt();
+    event('audio', { ...packet, call: writes.at(-1).call });
+    assert.deepEqual(notifications, ['audio']);
+  }
 });

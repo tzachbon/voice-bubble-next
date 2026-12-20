@@ -176,6 +176,8 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       });
     if (e.kind === 'synthesizing') return notify('synthesizing', e.speech);
     if (e.kind === 'dialogue-audio') return audio();
+    if (e.kind === 'silent' && e.task == null)
+      return notify('error', 'Voice playback failed. You can read the reply above.');
     if (e.kind === 'submitted') {
       if (!submissions.delete(e.turn)) return;
       if (!activity.accept({ task: id, revision, seq: 0, title: e.title, type: 'submitted' })) {
@@ -189,7 +191,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     }
     const b = bindings.get(id),
       t = activity.tasks.get(id);
-    if (!b || !t || revision !== t.revision) return;
+    if (!t || revision !== t.revision || (!b && !replaying)) return;
     if (
       !['steer', 'silent', 'audio'].includes(e.kind) &&
       (e.target !== b.target || e.pid !== b.pid || e.created !== b.created)
@@ -326,12 +328,17 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       call = randomUUID();
       send({ op: 'bind', hwnd, capture, bubble, owner: process.pid });
     },
-    submit(pcm, rate, steer) {
+    submit(pcm, rate, steer, captured) {
       const turn = randomUUID();
       submissions.add(turn);
-      const focus = steer
-        ? activity.tasks.get(String(steer))
-        : [...activity.tasks.values()].find((t) => ['running', 'checking', 'attempted'].includes(t.state));
+      // Never reassign a correction to the task that happens to be running after silence.
+      const focus = captured && activity.tasks.get(captured.task);
+      const valid =
+        focus &&
+        bindings.get(focus.id)?.call === call &&
+        focus.revision === captured.revision &&
+        (!steer || focus.id === steer) &&
+        ['queued', 'running', 'attempted', 'checking'].includes(focus.state);
       trace({ kind: 'speech-accepted', call, turn });
       send({
         op: 'submit',
@@ -339,7 +346,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
         pcm: Buffer.from(pcm).toString('base64'),
         rate,
         steer: Number(steer) || null,
-        focus: focus ? { task: Number(focus.id), revision: focus.revision } : null,
+        focus: valid ? { task: Number(focus.id), revision: focus.revision } : null,
       });
     },
     cancel(id) {
@@ -349,6 +356,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       }
     },
     mute() {
+      replay = null;
       if (call) send({ op: 'mute' });
     },
     interrupt() {
@@ -358,10 +366,10 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     repeat(id) {
       const t = activity.tasks.get(id);
       if (closed || !t?.result || t.state !== 'verified') return false;
-      if (!call) replay = { call: randomUUID(), id, revision: t.revision };
+      replay = { call: randomUUID(), id, revision: t.revision };
       send({
         op: 'repeat',
-        call: call || replay.call,
+        call: replay.call,
         task: Number(id),
         revision: t.revision,
         text: t.result,

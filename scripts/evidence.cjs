@@ -15,6 +15,11 @@ const normalize = (s) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+// Use the observed block time for both offsets, even if the host clock ticks mid-callback.
+function audioTiming(blocks) {
+  return { first: blocks[0]?.at, finding: blocks.find((block) => block.finding)?.at };
+}
+
 function hashes(dir) {
   const files = [
     'observer.json',
@@ -288,4 +293,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { project, validate, complete, normalize };
+module.exports = { project, validate, complete, normalize, read, audioTiming };

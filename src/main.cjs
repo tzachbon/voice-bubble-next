@@ -182,7 +182,7 @@ app.whenReady().then(() => {
     const y = Math.max(area.y, Math.min(bounds.y + bounds.height - height, area.y + area.height - height));
     win.setBounds({ ...bounds, y, height });
   });
-  handle('utterance', (pcm, rate, steer) => {
+  handle('utterance', (pcm, rate, steer, focus) => {
     if (
       !active ||
       !(pcm instanceof Uint8Array) ||
@@ -193,7 +193,7 @@ app.whenReady().then(() => {
       rate > 96000
     )
       throw Error('Invalid audio');
-    operator.submit(pcm, rate, steer);
+    operator.submit(pcm, rate, steer, focus);
   });
   handle('cancel', (id) => operator?.cancel(id));
   handle('repeat', (id) => operator?.repeat(id));

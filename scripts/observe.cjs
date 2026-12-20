@@ -1,5 +1,6 @@
 'use strict';
 const { _electron } = require('playwright-core');
+const { audioTiming } = require('./evidence.cjs');
 const path = require('node:path'),
   fs = require('node:fs');
 const dir = process.env.VBN_PROBE;
@@ -61,8 +62,6 @@ const exe = process.env.VBN_EXE;
               e.outputBuffer.getChannelData(0).set(samples);
               if(samples.some(x=>Math.abs(x)>.001)){
                 blocks.push({at:Date.now(),end:output.length+samples.length,finding,size:samples.length});
-                window.firstOutput??=Date.now();
-                if(finding)window.firstFinding??=Date.now();
               }else{
                 // Keep real pauses for ASR, without counting quiet frames as speech.
                 // A previous source must stop recording silence as soon as another speaks.
@@ -140,9 +139,7 @@ const exe = process.env.VBN_EXE;
         if (
           await evaluate("!!window.outputRate && document.querySelector('.bubble').dataset.speech==='ended'")
         ) {
-          const { rate, samples, first, finding, blocks } = await evaluate(
-            '({rate:outputRate,samples:output,first:firstOutput,finding:firstFinding,blocks})',
-          );
+          const { rate, samples, blocks } = await evaluate('({rate:outputRate,samples:output,blocks})');
           fs.writeFileSync(
             path.join(dir, 'output.pcm'),
             Buffer.from(
@@ -190,8 +187,7 @@ const exe = process.env.VBN_EXE;
                 turns: await evaluate('turns'),
                 voiced: (blocks.reduce((n, block) => n + block.size, 0) * 1000) / rate,
                 rate,
-                first,
-                finding,
+                ...audioTiming(blocks),
                 blocks,
                 release,
                 dropped: await evaluate('!!window.dropped'),

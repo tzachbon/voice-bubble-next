@@ -18,6 +18,7 @@
     starting = false,
     steer,
     capturedSteer,
+    visibleTasks = [],
     discardCorrection;
   const pending = [];
   const authorized = new Set();
@@ -177,6 +178,7 @@
       if (generation !== gen) return;
       let chunks = [],
         speech = 0,
+        capturedFocus,
         discarded = false,
         quiet = 0;
       discardCorrection = (cancelledTask) => {
@@ -196,7 +198,13 @@
         chunks.push(Int16Array.from(samples, (x) => Math.round(32767 * Math.max(-1, Math.min(1, x)))));
         if (talking) {
           // A click during the trailing silence belongs to the next utterance.
-          if (!speech) capturedSteer = steer;
+          if (!speech) {
+            capturedSteer = steer;
+            const task = steer
+              ? visibleTasks.find((t) => t.id === steer.task)
+              : visibleTasks.find((t) => ['running', 'attempted', 'checking'].includes(t.state));
+            capturedFocus = task ? { task: task.id, revision: task.revision } : null;
+          }
           speech += samples.length;
           quiet = 0;
           if (!discarded && speech > rate * 0.13) {
@@ -215,7 +223,7 @@
             root.dataset.state = 'thinking';
             status('Working');
             api
-              .utterance(new Uint8Array(pcm.buffer), rate, capturedSteer?.task ?? null)
+              .utterance(new Uint8Array(pcm.buffer), rate, capturedSteer?.task ?? null, capturedFocus)
               .catch(() => status('Audio was not accepted'));
             if (steer === capturedSteer) steer = null;
           }
@@ -267,6 +275,7 @@
     }
   }
   api.subscribe(({ tasks }) => {
+    visibleTasks = tasks;
     for (const direction of [steer, capturedSteer]) {
       if (!direction) continue;
       const target = tasks.find((t) => t.id === direction.task);
@@ -319,6 +328,10 @@
       return status(data);
     }
     if (kind === 'interrupt') return silence();
+    if (kind === 'empty' && stream && root.dataset.state === 'thinking') {
+      root.dataset.state = 'listening';
+      return status("I didn't catch that. Please try again.");
+    }
     if (kind === 'error') {
       root.dataset.state = 'error';
       return status(data);

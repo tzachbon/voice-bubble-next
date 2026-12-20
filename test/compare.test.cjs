@@ -5,8 +5,8 @@ const { summarize } = require('../scripts/compare.cjs');
 
 function pairs() {
   return Array.from({ length: 20 }, (_, i) => ({
-    before: { answerAudio: 5000 + i, verified: 2500, firstEffect: 2100, ok: true },
-    after: { answerAudio: 3200 + i, verified: 2400, firstEffect: 2000, ok: true },
+    before: { plans: 2, scans: 3, answerAudio: 5000 + i, verified: 2500, firstEffect: 2100, ok: true },
+    after: { plans: 2, scans: 3, answerAudio: 3200 + i, verified: 2400, firstEffect: 2000, ok: true },
   }));
 }
 
@@ -30,4 +30,33 @@ test('timing gains must survive tail latency and missing evidence', () => {
   assert.equal(summarize(rows).improved, false);
   delete rows[0].after.verified;
   assert.throws(() => summarize(rows));
+});
+
+test('an incomplete baseline cannot turn identical timings into an improvement', () => {
+  const rows = pairs();
+  for (const pair of rows) pair.after = { ...pair.before };
+  assert.equal(summarize(rows).improved, false);
+  rows[0].before = { ok: false, error: 'Missing observer.json' };
+  assert.equal(summarize(rows).before.correct, 19);
+  assert.equal(summarize(rows).improved, false);
+});
+
+test('a faster spoken answer cannot hide extra or missing decisions and scans', () => {
+  for (const side of ['before', 'after']) {
+    for (const key of ['plans', 'scans']) {
+      const rows = pairs();
+      rows[0][side][key]++;
+      assert.equal(summarize(rows).improved, false);
+      delete rows[0][side][key];
+      assert.equal(summarize(rows).improved, false);
+    }
+  }
+});
+
+test('a finding uses its observed audio block time, with or without prior speech', () => {
+  const { audioTiming } = require('../scripts/evidence.cjs');
+  const finding = { at: 100, finding: true };
+  assert.deepEqual(audioTiming([finding]), { first: 100, finding: 100 });
+  assert.deepEqual(audioTiming([{ at: 35, finding: false }, finding]), { first: 35, finding: 100 });
+  assert.equal(audioTiming([{ at: 35, finding: false }]).finding, undefined);
 });

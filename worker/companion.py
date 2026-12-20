@@ -34,8 +34,10 @@ def independent_question(text):
         request,
     )
     context = re.search(
-        r"\b(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab)s?\b"
-        r"|\b(?:in (?:this|(?:the |my )?current) view|selected|what changed here)\b"
+        r"\b(?:this|these|my|current|active|selected|open|other|"
+        r"(?:in|on|from|of) the) (?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab)s?\b"
+        r"|\bthe (?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab) (?:say|show|contain)s?\b"
+        r"|\b(?:in (?:this|(?:the |my )?current) view|what(?:'s| is) selected|what changed here)\b"
         r"|\bcurrent view\b(?! (?:on|of|about)\b)",
         request,
     )

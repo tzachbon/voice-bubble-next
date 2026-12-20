@@ -3,13 +3,36 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { read: readEvidence } = require('./evidence.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
+
+function measure(dir) {
+  const { trace, result, answer, visible, layout } = readEvidence(dir);
+  assert.equal(layout, 'tabs');
+  assert.equal(result.first, result.finding);
+  const speechEnd = result.turns[0].end;
+  return {
+    ok: true,
+    dir,
+    speechEnd,
+    firstEffect: visible[1].at - speechEnd,
+    verified: answer.at - speechEnd,
+    firstAudio: result.first - speechEnd,
+    answerAudio: result.finding - speechEnd,
+    plans: trace.filter((e) => e.kind === 'planning').length,
+    scans: trace.filter((e) => e.kind === 'observed').length,
+  };
+}
 
 function summarize(rows) {
   function side(name) {
     const calls = rows.map((pair) => pair[name]);
-    const stats = { correct: calls.filter((call) => call.ok).length };
+    const stats = {
+      correct: calls.filter((call) => call.ok).length,
+      // One decision to navigate, one to finish. Observe before, after and at independent readback.
+      withinBudget: calls.filter((call) => call.ok && call.plans === 2 && call.scans === 3).length,
+    };
     for (const key of ['firstEffect', 'verified', 'answerAudio']) {
       const times = calls.map((call) => {
         if (!call.ok) return Infinity;
@@ -26,7 +49,11 @@ function summarize(rows) {
   }
   const before = side('before');
   const after = side('after');
-  const improved = rows.length >= 20 && after.correct === rows.length &&
+  // A missing observation on either side invalidates a win, even below the p95 cutoff.
+  const improved =
+    rows.length >= 20 &&
+    before.withinBudget === rows.length &&
+    after.withinBudget === rows.length &&
     ['p50', 'p95'].every((k) => before.answerAudio[k] != null && after.answerAudio[k] < before.answerAudio[k]);
   return { pairs: rows.length, before, after, improved };
 }
@@ -66,6 +93,7 @@ async function compare() {
   const rows = [];
   const digest = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const speech = path.join(root, 'request.wav');
+  let requestSha256;
   for (let i = 0; i < Number(count); i++) {
     const pair = {};
     for (const name of i % 2 ? ['after', 'before'] : ['before', 'after']) {
@@ -73,11 +101,9 @@ async function compare() {
       process.env.VBN_EXE = build.executable;
       try {
         const result = await trial('tabs', { build, speech });
-        const events = read(path.join(result.dir, 'observer.json'));
-        const timing = events.find((e) => e.speechEnd);
-        assert.ok(timing && timing.firstAudio === timing.answerAudio);
-        assert.equal(digest(path.join(result.dir, 'request.wav')), digest(speech));
-        pair[name] = { ok: true, dir: result.dir, ...timing };
+        requestSha256 ??= digest(speech);
+        assert.equal(digest(path.join(result.dir, 'request.wav')), requestSha256);
+        pair[name] = measure(result.dir);
       } catch (error) {
         pair[name] = { ok: false, error: error.message };
         console.error(error);
@@ -85,10 +111,10 @@ async function compare() {
     }
     rows.push(pair);
     const summary = summarize(rows);
-    fs.writeFileSync(output, JSON.stringify({ mode, builds, rows, summary }, null, 2));
+    fs.writeFileSync(output, JSON.stringify({ mode, requestSha256, builds, rows, summary }, null, 2));
     console.log('pair', i + 1, JSON.stringify(summary));
   }
   if (!summarize(rows).improved) process.exitCode = 1;
 }
 if (require.main === module) compare().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { summarize };
+module.exports = { summarize, measure };

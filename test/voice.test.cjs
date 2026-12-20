@@ -258,3 +258,36 @@ for (const rate of [16000, 48000]) {
     });
   }
 }
+
+test('an empty transcript returns to listening without unmuting a released call', async () => {
+  const { q, api } = renderer();
+  await q('.orb').onclick();
+  for (const level of [.5,.5,0,0,0,0,0])
+    api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}});
+  assert.equal(q('.bubble').dataset.state, 'thinking');
+  api.send('empty');
+  assert.equal(q('.bubble').dataset.state, 'listening');
+  assert.match(q('.status span').textContent, /again/);
+  await q('.mute').onclick();
+  api.send('empty');
+  assert.equal(q('.status span').textContent, 'Muted');
+});
+
+test('the focus of implicit corrections is frozen at speech onset, including no task', async () => {
+  for (const initial of [null, { id: '1', revision: 2, state: 'attempted' }]) {
+    const { q, api } = renderer();
+    await q('.orb').onclick();
+    let turn;
+    api.utterance = async (_pcm, _rate, steer, focus) => { turn = { steer, focus }; };
+    const input = level => api.processor.onaudioprocess({
+      inputBuffer: { getChannelData: () => new Float32Array(2048).fill(level) },
+    });
+    api.publish({ tasks: initial ? [initial] : [] });
+    [.5,.5,0].forEach(input);
+    api.publish({ tasks: [{ id: '2', state: 'running', revision: 0 }] });
+    [0,0,0,0].forEach(input);
+    assert.deepEqual(JSON.parse(JSON.stringify(turn)), {
+      steer: null, focus: initial ? { task: '1', revision: 2 } : null,
+    });
+  }
+});
