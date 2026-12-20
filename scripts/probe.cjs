@@ -174,20 +174,9 @@ async function trial(layout, comparison) {
     const output = readFileSync(path.join(dir, 'output.pcm'));
     const offset = end.blocks.filter((b) => !b.finding).at(-1)?.end || 0;
     writeFileSync(path.join(dir, 'finding.pcm'), output.subarray(offset * 2));
-    if (process.env.VBN_REPLAY === '1') {
-      const replay = trace.filter((e) => e.kind === 'audio' && e.call !== answers[0].call);
-      assert.ok(replay.length && replay.every((e) => e.call && e.task === answers[0].task));
-      assert.equal(replay.filter((e) => e.final).length, 1);
-      const spoken = transcribe('finding.pcm').trim();
-      const { normalize } = require('./evidence.cjs');
-      const replayed = transcribe('replay.pcm').trim();
-      assert.equal(end.card, events.find((e) => e.index === (redirect ? 2 : 1)).body);
-      assert.equal(normalize(spoken), normalize(end.card));
-      assert.equal(normalize(replayed), normalize(end.card));
-      events.push({ replayed, finding: spoken });
-      return;
-    }
-    const audio = trace.filter((e) => e.kind === 'audio' && e.task === answers[0].task);
+    const replaying = process.env.VBN_REPLAY === '1';
+    const original = replaying ? trace.filter((e) => e.call === answers[0].call) : trace;
+    const audio = original.filter((e) => e.kind === 'audio' && e.task === answers[0].task);
     assert.equal(audio.filter((e) => e.final).length, 1);
     assert.deepEqual(
       audio.map((e) => e.part),
@@ -241,7 +230,25 @@ async function trial(layout, comparison) {
     delete end.blocks;
     events.push({ transcript, early, finding });
     const evidence = require('./evidence.cjs');
-    evidence.validate(layout, events, trace);
+    evidence.validate(layout, events, original);
+    if (replaying) {
+      const replay = trace.filter((e) => e.kind === 'audio' && e.call !== answers[0].call);
+      assert.ok(replay[0]?.call);
+      assert.ok(
+        replay.every(
+          (e, i) =>
+            e.call === replay[0].call &&
+            e.task === answers[0].task &&
+            e.revision === answers[0].revision &&
+            e.part === i,
+        ),
+      );
+      assert.equal(replay.filter((e) => e.final).length, 1);
+      const replayed = transcribe('replay.pcm').trim();
+      assert.equal(evidence.normalize(replayed), evidence.normalize(end.card));
+      events.at(-1).replayed = replayed;
+      return;
+    }
     writeFileSync(path.join(dir, 'observer.json'), JSON.stringify(events, null, 2));
     evidence.complete(dir);
     return { dir, card: end.copied };

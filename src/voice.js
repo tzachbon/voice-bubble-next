@@ -126,7 +126,8 @@
       if (!voiced) {
         if (!part.retried && authorized.has(speech)) pending.unshift({ ...part, retried: true });
         else {
-          silence();
+          if (stream) silence();
+          else release();
           root.dataset.state = 'error';
           return status('No output audio. The card is still available.');
         }
@@ -339,6 +340,7 @@
       return status("I didn't catch that. Please try again.");
     }
     if (kind === 'error') {
+      if (ctx && !stream && !starting) release();
       root.dataset.state = 'error';
       return status(data);
     }

@@ -338,3 +338,16 @@ for (const state of ['blocked', 'unknown', 'cancelled']) {
     assert.equal(q('.bubble').dataset.state, 'listening');
   });
 }
+
+test('synthesis failure closes output-only replay but preserves a live call', async () => {
+  for (const live of [false, true]) {
+    const { events, q, api, document } = renderer();
+    if (live) await q('.orb').onclick();
+    await document.click({ target: { dataset: { command: 'repeat', task: '1' } } });
+    api.send('error', 'Audio unavailable');
+    assert.equal(events.includes('closed'), !live);
+    assert.equal(events.includes('stop'), false);
+    assert.equal(q('.pause').disabled, !live);
+    assert.equal(q('.status span').textContent, 'Audio unavailable');
+  }
+});

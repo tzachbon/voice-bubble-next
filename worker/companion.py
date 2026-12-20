@@ -36,22 +36,42 @@ def independent_question(text):
     if action:
         return False
 
-    # A question needs both a request for visible information and a reference
-    # to the view. The same noun in a general knowledge question isn't enough.
+    # Match the whole target phrase. A noun inside a compound (e.g. a
+    # message header) isn't a reference to an application.
     surface = r"(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab|view)s?"
-    reference = rf"(?:this|these|my|the|your) (?:(?:current|active|selected|open|other) )?{surface}\b"
+    reference = rf"(?:this|these|that|those|my|the|your) (?:(?:current|active|selected|open|other|last|latest) )?{surface}\b"
     question = re.sub(r"^(?:tell me|find out) ", "", request)
+    question = re.sub(r"(?:,? please)?[?.!]*$", "", question)
     if re.match(r"what(?:'s| is) selected\b|what changed here\b", question):
         return False
     if re.match(rf"what (?:does|did|do) {reference} (?:say|show|contain|display)\b", question):
         return False
-    inquiry = re.match(
-        r"what (?:changed|happened|has changed|did .+? (?:say|write|post|change))\b"
-        r"|what(?:'s| is| are| was| were) (?:visible |shown |new |displayed |the latest .+? )?(?:in|on|from)\b"
-        r"|(?:who|when) (?:wrote|said|posted|replied)\b",
-        question,
+
+    target = re.search(rf"\b(?:(?:in|on|from) {reference}|on screen\b)", question)
+    if not target:
+        return True
+    qualifier = question[target.end():].strip(" ,")
+    if qualifier and not re.match(
+        r"(?:today|yesterday|now|right now|recently|lately|since|before|after|"
+        r"last|this|over the|during|in the (?:past|last))\b", qualifier
+    ):
+        if not (target.group().endswith("view") and qualifier.startswith(("of ", "on "))):
+            return True
+
+    inquiry = question[:target.start()].strip()
+    # Physical windows and screens are ambiguous. Require an explicit request
+    # for visible state. Questions about discussion content can be open-ended.
+    if re.search(r"\b(?:screen|window|view|app|tab)s?$", target.group()):
+        return not re.fullmatch(
+            r"what (?:changed|happened|has changed)"
+            r"|what(?:'s| is| was| are| were)(?: visible| displayed| shown| new| open| selected| happening| going on)?",
+            inquiry,
+        )
+    return not re.fullmatch(
+        r"what(?:'s| is| was| are| were| did| do| has| have| had| changed| happened)\b.*"
+        r"|(?:who|when|where) (?:wrote|said|posted|replied|did|is|was)\b.*",
+        inquiry,
     )
-    return not (inquiry and re.search(rf"\b(?:in|on|from) {reference}", question))
 
 
 async def converse(client, text):
@@ -268,14 +288,15 @@ async def main():
             nav.event("unknown" if nav.expected else "blocked", reason=reason)
         finally:
             if revisions[task.id] == rev:
+                # Close revision admission before yielding. Keep the native writer
+                # occupied until any already-dispatched operation has settled.
+                store.done(task.id)
                 if nav.pending:
                     nav.cancelled.set()
                     await wait_native(nav.pending)
-                if revisions[task.id] == rev:
-                    targets.pop(task.id).close()
-                    store.done(task.id)
-                    current = None
-                    advance()
+                targets.pop(task.id).close()
+                current = None
+                advance()
 
     def advance():
         nonlocal current

@@ -146,6 +146,17 @@ class Guards(unittest.TestCase):
     def test_independent_question_keeps_discussion_goals_on_desktop(self):
         for text in (
             "What changed in the discussion?",
+            "What changed on screen?",
+            "What is visible on screen?",
+            "What was said in the other discussion?",
+            "What did I miss in the other discussion?",
+            "What is the last message in this thread?",
+            "What was the last update in the conversation?",
+            "What happened in the chat today, please?",
+            "What did Alex say in the discussion yesterday?",
+            "Who replied in the conversation this morning?",
+            "What is going on in the other chat?",
+            "What are they saying in the current conversation?",
             "What does the other discussion say?",
             "What changed in the conversation, please?",
             "What changed in the conversation today?",
@@ -169,13 +180,25 @@ class Guards(unittest.TestCase):
             "What is in the other threads?",
             "Can you open the app?",
         ):
-            self.assertFalse(companion.independent_question(text), text)
+            with self.subTest(text=text):
+                self.assertFalse(companion.independent_question(text), text)
         for text in (
             "Is Paris the capital of France?",
             "What is the capital of France?",
             "What type of animal is a dolphin?",
             "And what is the capital of France?",
             "What is an open syllable?",
+            "What is in the message queue of an operating system?",
+            "What is in the window cleaning solution?",
+            "What is in the message header of an email?",
+            "What happened in the Channel Tunnel in 1996?",
+            "What is in the window cleaner?",
+            "What is new in the Windows 11 update?",
+            "What is in the chat protocol header?",
+            "What is causing condensation on the window?",
+            "What is the best way to remove scratches from the screen?",
+            "What did the bird see in the window?",
+            "What is the weather like outside?",
             "What causes condensation on the window?",
             "Why is there condensation on the window?",
             "Who invented the screen?",
@@ -193,7 +216,8 @@ class Guards(unittest.TestCase):
             "Tell me about dolphins.",
             "What is the current view on dark matter?",
         ):
-            self.assertTrue(companion.independent_question(text), text)
+            with self.subTest(text=text):
+                self.assertTrue(companion.independent_question(text), text)
 
 
 class VoiceWorker(unittest.IsolatedAsyncioTestCase):
@@ -233,6 +257,9 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(native.done())
         gate.set()
         self.assertTrue(await native)
+
+    async def test_terminal_outcome_refuses_inflight_correction_during_cleanup(self):
+        await self.exercise_voice("terminal")
 
     async def test_transcription_while_planner_loads(self):
         await self.exercise_voice("planner")
@@ -294,13 +321,16 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         if scenario != "planner":
             planner.set()
         recognized = "What is two plus two?" if scenario == "dialogue" else ""
-        if scenario == "mute":
+        if scenario in ("mute", "terminal"):
             recognized = "Read the current discussion"
         selection = asyncio.Event()
         result = asyncio.Event()
+        closed = asyncio.Event()
 
         async def read_view(*args):
             selection.set()
+            if scenario == "terminal":
+                raise TimeoutError()
             await result.wait()
             return "Verified text"
 
@@ -309,7 +339,7 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 companion,
                 "Target",
-                return_value=SimpleNamespace(bound=(7, 42, 123), close=lambda: None),
+                return_value=SimpleNamespace(bound=(7, 42, 123), close=closed.set),
             ),
             patch.object(companion, "Navigation") as navigation,
             patch.object(companion, "verify"),
@@ -334,16 +364,28 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         ):
             navigation.side_effect = lambda target, event, log: SimpleNamespace(
                 action="reading",
-                pending=None,
+                pending=asyncio.create_task(result.wait()) if scenario == "terminal" else None,
+                expected="selection",
+                cancelled=threading.Event(),
+                killswitch=unittest.mock.Mock(),
                 event=event,
                 run=read_view,
                 ring=SimpleNamespace(newest=lambda: SimpleNamespace(seq=2)),
             )
             job = asyncio.create_task(companion.main())
             try:
-                if scenario == "mute":
+                if scenario in ("mute", "terminal"):
                     send("bind", hwnd=7, owner=37)
                 send("submit", turn="one", pcm="AAA=", rate=16000)
+                if scenario == "terminal":
+                    await wait_for(lambda: "unknown" in events)
+                    recognized = "Actually, read the other discussion"
+                    send("submit", turn="two", pcm="AAA=", rate=16000,
+                         focus={"task": 1, "revision": 0})
+                    await wait_for(lambda: "steer" in events or "error" in events)
+                    self.assertNotIn("steer", events)
+                    self.assertIn("error", events)
+                    return
                 if scenario == "mute":
                     await wait_for(selection.is_set)
                     send("mute")
@@ -382,6 +424,9 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(generated, ["First.", "Next."])
                 self.assertEqual(events.count("audio"), 1)
             finally:
+                result.set()
+                if scenario == "terminal":
+                    await wait_for(closed.is_set)
                 planner.set()
                 release.set()
                 inbox.put(b"")
