@@ -82,7 +82,7 @@ function selection(trace, task, revision, start, effect) {
 }
 
 function validate(layout, events, trace) {
-  assert.ok(['tabs', 'list', 'combined', 'steer', 'overlap', 'drop'].includes(layout));
+  assert.ok(['tabs', 'nested', 'list', 'combined', 'steer', 'overlap', 'drop'].includes(layout));
   const redirected = ['combined', 'steer'].includes(layout);
   const question = ['combined', 'overlap'].includes(layout);
   const fixture = events.find((e) => e.handle);

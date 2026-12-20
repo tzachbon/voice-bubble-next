@@ -128,6 +128,11 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       return;
     }
     trace(e);
+    if (e.kind === 'unavailable') {
+      fail();
+      child.kill();
+      return;
+    }
     const id = String(e.task),
       revision = e.revision;
     if (e.kind === 'no-dispatch') {

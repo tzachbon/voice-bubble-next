@@ -40,6 +40,12 @@ app.whenReady().then(async()=>{
     assert.match(await evaluate("document.getElementById('task-history').textContent"),/Sunday/);
     await evaluate("document.querySelector('.copy-result').click()");await evaluate('new Promise(r=>setTimeout(r,20))');
     assert.equal(await evaluate("document.querySelector('.copy-result').textContent"),'Copied');
+    await evaluate("document.querySelector('.dismiss-result').click()");
+    await flush();
+    assert.equal(await evaluate("document.querySelector('.result').hidden"),true);
+    assert.equal(await evaluate("document.querySelector('.bubble').dataset.result"),'false');
+    await evaluate("document.querySelector('.jobs button').click()");
+    assert.equal(await evaluate("document.querySelector('.result').hidden"),false);
     await evaluate("document.querySelector('.status span').textContent='Synthetic renderer test · no operator or audio'");
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     await new Promise(resolve=>{win.webContents.once('paint',resolve);win.webContents.invalidate();});

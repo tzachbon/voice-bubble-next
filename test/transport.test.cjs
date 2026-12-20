@@ -40,6 +40,17 @@ test('fatal worker loss signals mic release exactly once', (t) => {
   child.emit('exit', 1);
   assert.deepEqual(notifications, ['stopped']);
 });
+test('a failed planner load stops the call even with a pending stdin read', (t) => {
+  const { child, notifications, event, api } = transport(t);
+  let killed = false;
+  child.kill = () => {
+    killed = true;
+  };
+  event('unavailable', { call: null });
+  assert.equal(killed, true);
+  assert.equal(api.closed, true);
+  assert.deepEqual(notifications, ['stopped']);
+});
 test('replay outside the call authorizes only the selected result', (t) => {
   const { api, activity, event, notifications, writes } = transport(t);
   event('submitted', { title: 'Fixture' });

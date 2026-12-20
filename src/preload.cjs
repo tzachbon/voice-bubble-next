@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('companion',{
   copy:id=>ipcRenderer.invoke('copy',id),
   subscribe:fn=>ipcRenderer.on('state',(_e,s)=>fn(s)),
   onVoice:fn=>ipcRenderer.on('voice',(_e,k,v)=>fn(k,v)),
-  call:on=>ipcRenderer.invoke('call',on),
+  call:(on,token)=>ipcRenderer.invoke('call',on,token),
   release:()=>ipcRenderer.invoke('release'),
   interrupt:()=>ipcRenderer.invoke('interrupt'),
   resize:height=>ipcRenderer.invoke('resize',height),

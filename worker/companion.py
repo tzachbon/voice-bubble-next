@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import httpx
+import onnxruntime as ort
 from freefall.audio.local_speech import Model
 from freefall.tasks import TaskStore
 from operator_loop import MODEL, Navigation, check_model
@@ -27,7 +28,7 @@ def independent_question(text):
     )
     context = re.search(
         r"\b(?:(?:screen|view|discussion|conversation|thread|chat|channel|message|app|window|tab)s?"
-        r"|this|that|here|selected|open|read|click|select|switch|inspect|type|send)\b",
+        r"|this|that|here|selected|open|read|click|select|switch|inspect|type(?!\s+of\b)|send)\b",
         text,
         re.IGNORECASE,
     )
@@ -72,7 +73,6 @@ def emit(kind, **data):
 
 
 def load_voice():
-    import onnxruntime as ort
     from kokoro_onnx import Kokoro
 
     folder = Path(os.environ["FREEFALL_MODELS_DIR"])
@@ -102,7 +102,7 @@ async def main():
         base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=45
     )
     verify()
-    asr = asyncio.create_task(asyncio.to_thread(Model, "whisper:small"))
+    # Import the shared native runtime once before starting either model loader.
     voice = asyncio.create_task(asyncio.to_thread(load_voice))
 
     async def warm():
@@ -115,17 +115,14 @@ async def main():
                 )
             ).raise_for_status()
             emit("planner-ready")
-            await asr
-            emit("asr-ready")
             return True
         except Exception:
-            emit(
-                "error",
-                reason="Local model check failed. Check installation in Settings.",
-            )
+            emit("unavailable")
             return False
 
     async def announce_ready():
+        if not await planner:
+            return
         try:
             await voice
         except Exception:
@@ -144,6 +141,7 @@ async def main():
     generation = 0
     speech_epoch = 0
     speaking = set()
+    questions = set()
     bound = None
 
     def schedule(coro):
@@ -151,15 +149,25 @@ async def main():
         speaking.add(job)
         job.add_done_callback(speaking.discard)
 
+    def interrupt():
+        nonlocal speech_epoch
+        speech_epoch += 1
+        for question in questions:
+            question.cancel()
+
     async def answer_question(text, epoch):
         try:
             answer = await converse(client, text)
             if epoch != speech_epoch:
                 return
             emit("dialogue", text=answer)
-            await speak(None, 0, answer, epoch)
+            # Synthesis has its own lock and must finish any active native call.
+            schedule(speak(None, 0, answer, epoch))
         except Exception:
-            emit("error", reason="The local companion couldn't answer that question.")
+            if epoch == speech_epoch:
+                emit(
+                    "error", reason="The local companion couldn't answer that question."
+                )
 
     async def speak(task, rev, text, epoch):
         def obsolete():
@@ -325,13 +333,13 @@ async def main():
             targets.pop(key).close()
         advance()
 
-    async def process_turn(msg, call, destination):
+    async def process_turn(msg, call, destination, epoch):
         try:
             async with recognition_lock:
                 if call != generation:
                     return
                 text = await asyncio.to_thread(
-                    (await asr).transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
+                    asr.transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
                 )
             if call != generation:
                 return
@@ -339,6 +347,8 @@ async def main():
                 emit("empty")
                 return
             emit("heard", text=text)
+            if not await planner or call != generation:
+                return
             if msg.get("steer") or text.lower().startswith(
                 ("actually", "instead", "i meant")
             ):
@@ -356,7 +366,10 @@ async def main():
                 revise(key, text)
                 return
             if independent_question(text):
-                schedule(answer_question(text, speech_epoch))
+                if epoch == speech_epoch:
+                    question = asyncio.create_task(answer_question(text, epoch))
+                    questions.add(question)
+                    question.add_done_callback(questions.discard)
                 return
             if not destination:
                 emit(
@@ -387,8 +400,16 @@ async def main():
                 reason="Cannot read the target or transcribe audio. Check local setup.",
             )
 
-    # Input can proceed while output weights load. Only synthesis needs the voice.
-    if not await warm():
+    # Accept input during startup. Only model requests need the planner.
+    planner = asyncio.create_task(warm())
+    # Keep stdin buffered until the recognizer can consume audio. A concurrent
+    # blocking Windows pipe read during native imports can stall initialization.
+    try:
+        asr = await asyncio.to_thread(Model, "whisper:small")
+        emit("asr-ready")
+    except Exception:
+        emit("unavailable")
+        await client.aclose()
         return
     ready = asyncio.create_task(announce_ready())
     inputs = set()
@@ -405,11 +426,11 @@ async def main():
             except Exception:
                 emit("error", reason="Focus the target window, then use the shortcut.")
         elif msg["op"] == "interrupt":
-            speech_epoch += 1
+            interrupt()
         elif msg["op"] == "end":
             generation += 1
             # Do not cancel a native inference thread and prematurely release its lock.
-            speech_epoch += 1
+            interrupt()
             bound = None
             turns.clear()
             for key in list(targets):
@@ -421,7 +442,9 @@ async def main():
             schedule(speak(msg["task"], msg["revision"], msg["text"], speech_epoch))
         elif msg["op"] == "submit" and msg["turn"] not in turns:
             turns.add(msg["turn"])
-            work = asyncio.create_task(process_turn(msg, generation, bound))
+            work = asyncio.create_task(
+                process_turn(msg, generation, bound, speech_epoch)
+            )
             inputs.add(work)
             work.add_done_callback(inputs.discard)
     await ready

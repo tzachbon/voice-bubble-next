@@ -30,6 +30,7 @@ npm run install:preview
 $env:VBN_EXE = (Get-Content -Raw artifacts/installed.json | ConvertFrom-Json).executable
 $env:VBN_WARM = '1'
 npm run probe
+npm run probe -- nested
 npm run probe -- steer
 npm run probe -- overlap
 npm run probe -- combined

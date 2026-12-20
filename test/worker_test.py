@@ -129,6 +129,19 @@ class Guards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 windows.inspect(bound, old, 1, stop)
             self.assertFalse(selected)
+            group.ControlTypeName = "TabControl"
+            row.ControlTypeName = "TabItemControl"
+            row.GetSelectionItemPattern = lambda: SimpleNamespace(IsSelected=True)
+            nested = control("Text", "Discussion content")
+            password = control("Text", "Secret")
+            password.IsPassword = True
+            row.GetChildren = lambda: [
+                control("Text", row.Name),
+                nested,
+                password,
+                nested,
+            ]
+            self.assertEqual(windows.inspect(bound).labels, (nested.Name, nested.Name))
 
     def test_independent_question_keeps_discussion_goals_on_desktop(self):
         for text in (
@@ -141,6 +154,7 @@ class Guards(unittest.TestCase):
         for text in (
             "Is Paris the capital of France?",
             "What is the capital of France?",
+            "What type of animal is a dolphin?",
         ):
             self.assertTrue(companion.independent_question(text), text)
 
@@ -183,7 +197,16 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         gate.set()
         self.assertTrue(await native)
 
+    async def test_transcription_while_planner_loads(self):
+        await self.exercise_voice("planner")
+
+    async def test_interrupt_cancels_pending_dialogue(self):
+        await self.exercise_voice("dialogue")
+
     async def test_input_before_synthesis_and_interruption_between_sentences(self):
+        await self.exercise_voice("synthesis")
+
+    async def exercise_voice(self, scenario):
         import numpy as np
 
         inbox, events = queue.Queue(), []
@@ -213,12 +236,30 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             "models": [{"name": pin["name"], "digest": pin["sha256"]}]
         }
         client.get.return_value = client.post.return_value = response
+        planner = asyncio.Event()
+        dialogue = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def post(endpoint, **kw):
+            if endpoint == "/api/generate":
+                await planner.wait()
+                return response
+            dialogue.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        client.post.side_effect = post
+        if scenario != "planner":
+            planner.set()
+        recognized = "What is two plus two?" if scenario == "dialogue" else ""
         with (
             patch.object(companion, "verify"),
             patch.object(
                 companion,
                 "Model",
-                return_value=SimpleNamespace(transcribe=lambda *_: ""),
+                return_value=SimpleNamespace(transcribe=lambda *_: recognized),
             ),
             patch.object(
                 companion, "load_voice", return_value=SimpleNamespace(create=create)
@@ -237,6 +278,17 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             job = asyncio.create_task(companion.main())
             try:
                 send("submit", turn="one", pcm="AAA=", rate=16000)
+                if scenario == "dialogue":
+                    await wait_for(dialogue.is_set)
+                    send("interrupt")
+                    await wait_for(cancelled.is_set)
+                    self.assertNotIn("dialogue", events)
+                    return
+                if scenario == "planner":
+                    await asyncio.sleep(0.15)
+                    self.assertIn("empty", events)
+                    self.assertNotIn("ready", events)
+                    return
                 await wait_for(lambda: "empty" in events or started.is_set())
                 self.assertIn("empty", events)
                 send("repeat", task=1, revision=0, text="First. Obsolete.")
@@ -250,6 +302,7 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(generated, ["First.", "Next."])
                 self.assertEqual(events.count("audio"), 1)
             finally:
+                planner.set()
                 release.set()
                 inbox.put(b"")
                 await job

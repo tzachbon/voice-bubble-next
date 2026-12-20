@@ -9,6 +9,7 @@ const { merge } = require('./preferences.cjs');
 const { canRecord } = require('./access.cjs');
 const { startOperator } = require('./operator.cjs');
 const { windowsForeground } = require('./foreground.cjs');
+const { randomUUID } = require('node:crypto');
 const activity = new Activity();
 const root =
   app.commandLine.getSwitchValue('user-data-dir') ||
@@ -151,8 +152,8 @@ app.whenReady().then(() => {
     settings.once('ready-to-show', () => settings.show());
     return settings.loadFile(file('index.html'));
   });
-  handle('call', (on) => {
-    const fromShortcut = activation;
+  handle('call', (on, token) => {
+    const fromShortcut = token && token === activation?.token ? activation.capture : null;
     activation = undefined;
     if (!on) {
       active = false;
@@ -163,7 +164,7 @@ app.whenReady().then(() => {
       throw Error('Voice or computer access is off');
     if (target && !/^[1-9]\d{0,14}$/.test(target)) throw Error('Invalid target');
     if (operator?.closed) operator = null;
-    const captured = target ? null : fromShortcut ?? null;
+    const captured = target ? null : fromShortcut;
     const bubble = process.platform === 'win32' ? win.getNativeWindowHandle().readUInt32LE() : 0;
     start().bind(target ? Number(target) : captured?.hwnd || 0, captured, bubble);
     active = true;
@@ -205,6 +206,13 @@ app.whenReady().then(() => {
   });
   if (!app.commandLine.hasSwitch('start-hidden')) win.once('ready-to-show', () => win.showInactive());
   win.loadFile(file('bubble.html')).then(() => {
+    if (!app.commandLine.hasSwitch('no-shortcut')) {
+      globalShortcut.register(prefs.shortcut, () => {
+        activation = { token: randomUUID(), capture: target || active ? null : capture() };
+        win.showInactive();
+        notify('toggle', activation.token);
+      });
+    }
     if (prefs.features.voice && prefs.features.computer && prefs.features.tasks && prefs.features.routine) {
       try {
         start();
@@ -213,13 +221,6 @@ app.whenReady().then(() => {
       }
     }
   });
-  if (!app.commandLine.hasSwitch('no-shortcut')) {
-    globalShortcut.register(prefs.shortcut, () => {
-      activation = target || active ? null : capture();
-      win.showInactive();
-      notify('toggle');
-    });
-  }
 });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();

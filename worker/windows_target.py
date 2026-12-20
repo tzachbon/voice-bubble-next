@@ -94,7 +94,7 @@ def inspect(
     controls, labels, handles = {}, [], {}
     seen = 0
 
-    def walk(parent, depth):
+    def walk(parent, depth, caption=None):
         nonlocal seen
         if depth > 18:
             return
@@ -114,6 +114,8 @@ def inspect(
             ):
                 continue
             if kind in ("ListItemControl", "TabItemControl", "TreeItemControl"):
+                if caption is not None:
+                    continue
                 if parent.ControlTypeName not in (
                     "ListControl",
                     "TabControl",
@@ -154,8 +156,10 @@ def inspect(
                     ),
                 )
                 handles[n] = item
+                if selected and kind == "TabItemControl":
+                    walk(item, depth + 1, item.Name.strip())
             elif kind == "TextControl":
-                if item.Name.strip():
+                if item.Name.strip() and item.Name.strip() != caption:
                     labels.append(item.Name.strip())
             elif kind not in (
                 "EditControl",
@@ -163,7 +167,7 @@ def inspect(
                 "MenuBarControl",
                 "ButtonControl",
             ):
-                walk(item, depth + 1)
+                walk(item, depth + 1, caption)
 
     walk(root, 0)
     if not controls or len({c["title"].casefold() for c in controls.values()}) != len(

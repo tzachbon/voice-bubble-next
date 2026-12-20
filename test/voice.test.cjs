@@ -15,10 +15,13 @@ function renderer() {
   };
   const track = { stop: () => events.push('stop') };
   const api = {
+    cancel() {},
+    utterance: async (_pcm, _rate, correction) => events.push({ correction }),
     onVoice(fn) {
       this.send = fn;
     },
-    call(on) {
+    call(on, activation) {
+      if (activation) events.push({ activation });
       events.push(on ? 'call' : 'end');
     },
     release() {
@@ -55,6 +58,7 @@ function renderer() {
       },
     },
     AudioContext: class {
+      sampleRate = 16000;
       constructor() {
         events.push('context');
       }
@@ -63,7 +67,7 @@ function renderer() {
         events.push('closed');
       }
       createScriptProcessor() {
-        return { connect: noop, disconnect: noop };
+        return (api.processor = { connect: noop, disconnect: noop });
       }
       createMediaStreamSource() {
         return { connect: noop };
@@ -80,6 +84,27 @@ test('idle mute and pause cannot activate voice', async () => {
     await new Promise(setImmediate);
     assert.ok(!events.includes('call') && !events.includes('open'));
   }
+});
+test('only a toggle can use the matching shortcut activation', async () => {
+  const { events, q, api } = renderer();
+  await api.send('toggle', 'once');
+  await q('.close').onclick();
+  await q('.orb').onclick({ type: 'click' });
+  assert.deepEqual(
+    events.filter((e) => e.activation),
+    [{ activation: 'once' }],
+  );
+});
+test('cancelling an armed task releases the next utterance', async () => {
+  const { events, q, api, document } = renderer();
+  await q('.orb').onclick();
+  for (const command of ['steer', 'cancel'])
+    await document.click({ target: { dataset: { command, task: '1' } } });
+  for (const level of [0.5, 0.5, 0, 0, 0, 0, 0])
+    api.processor.onaudioprocess({
+      inputBuffer: { getChannelData: () => new Float32Array(2048).fill(level) },
+    });
+  assert.deepEqual(events.at(-1), { correction: null });
 });
 test('pause and shortcut end a muted call without reopening the microphone', async () => {
   for (const shortcut of [true, false]) {

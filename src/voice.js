@@ -145,7 +145,7 @@
       finish();
     }
   }
-  async function begin() {
+  async function begin(token) {
     if (starting || stream) return;
     if (ctx) {
       silence(true);
@@ -157,7 +157,7 @@
     controls();
     status('Connecting');
     try {
-      await api.call(true);
+      await api.call(true, token);
       if (generation !== gen) return;
       const media = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true },
@@ -251,6 +251,10 @@
     }
     if (command === 'cancel') {
       silence(true);
+      if (steer === task) {
+        steer = null;
+        if (stream) status('Listening');
+      }
       api.cancel(task);
     }
     if (command === 'repeat') {
@@ -274,7 +278,7 @@
       root.dataset.ready = 'true';
       if (!stream && !starting && !muted) status('Ready to talk');
     }
-    if (kind === 'toggle') return orb.onclick();
+    if (kind === 'toggle') return stream || starting || muted ? end() : begin(data);
     if (kind === 'stopped') {
       muted = false;
       steer = null;
