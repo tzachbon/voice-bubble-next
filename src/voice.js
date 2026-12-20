@@ -178,7 +178,9 @@
         speech = 0,
         discarded = false,
         quiet = 0;
-      discardCorrection = () => {
+      discardCorrection = (cancelledTask) => {
+        // Quiet pre-roll expires with its owner. Preserve speech already bound to another turn.
+        if (speech && (!cancelledTask || capturedSteer?.task !== cancelledTask)) return;
         if (speech) discarded = true;
         chunks = [];
       };
@@ -257,10 +259,8 @@
   window.addEventListener('pagehide', release);
   function disarm(id) {
     if (!id) return;
-    if (capturedSteer?.task === id) {
-      discardCorrection?.();
-      capturedSteer = null;
-    }
+    if (steer?.task === id || capturedSteer?.task === id) discardCorrection?.(id);
+    if (capturedSteer?.task === id) capturedSteer = null;
     if (steer?.task === id) {
       steer = null;
       if (stream && !output) status('Listening');
@@ -278,6 +278,7 @@
     const { command, task } = e.target.dataset;
     if (command === 'steer') {
       if (!stream || starting) return status(muted ? 'Unmute to change direction' : 'Wait for microphone');
+      if (steer && steer.task !== task) discardCorrection?.();
       steer = { task };
       status('Listening for a correction');
     }

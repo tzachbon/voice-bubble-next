@@ -55,15 +55,21 @@ const exe = process.env.VBN_EXE;
             // Capture the source's identity now. The card can appear mid-reply.
             const finding=!!document.querySelector('.bubble').dataset.speechTask;
             const tap=this.context.createScriptProcessor(2048,1,1);
+            let lastEnd;
             tap.onaudioprocess=e=>{
               const samples=e.inputBuffer.getChannelData(0);
               e.outputBuffer.getChannelData(0).set(samples);
               if(samples.some(x=>Math.abs(x)>.001)){
-                blocks.push({at:Date.now(),end:output.length+samples.length,finding});
+                blocks.push({at:Date.now(),end:output.length+samples.length,finding,size:samples.length});
                 window.firstOutput??=Date.now();
                 if(finding)window.firstFinding??=Date.now();
-                output.push(...samples);
+              }else{
+                // Keep real pauses for ASR, without counting quiet frames as speech.
+                // A previous source must stop recording silence as soon as another speaks.
+                if(lastEnd!==output.length || output.length-blocks.at(-1).end>=e.inputBuffer.sampleRate*.3) return;
               }
+              output.push(...samples);
+              lastEnd=output.length;
             };
             tap.connect(dest);
             this.addEventListener('ended',()=>{
@@ -182,7 +188,7 @@ const exe = process.env.VBN_EXE;
                 ...ui,
                 copied,
                 turns: await evaluate('turns'),
-                voiced: (samples.length * 1000) / rate,
+                voiced: (blocks.reduce((n, block) => n + block.size, 0) * 1000) / rate,
                 rate,
                 first,
                 finding,

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const voice = readFileSync(require.resolve('../src/voice.js'), 'utf8');
 
-function renderer() {
+function renderer(rate = 16000) {
   const events = [],
     elements = new Map();
   const q = (name) => {
@@ -60,7 +60,7 @@ function renderer() {
       },
     },
     AudioContext: class {
-      sampleRate = 16000;
+      sampleRate = rate;
       constructor() {
         events.push('context');
       }
@@ -215,3 +215,34 @@ test('replay after end uses output only and never activates the mic', async () =
   assert.ok(events.includes('context') && events.includes('repeat'));
   assert.ok(!events.includes('open') && !events.includes('call'));
 });
+
+for (const rate of [16000, 48000]) {
+  for (const boundary of ['cancel', 'verified', 'switch']) {
+    test(`quiet audio stays with its armed task on ${boundary} at ${rate} Hz`, async () => {
+      const { q, api, document } = renderer(rate);
+      const click = (command, task) => document.click({ target: { dataset: { command, task } } });
+      const input = (value, count) => {
+        for (let i = 0; i < count; i++)
+          api.processor.onaudioprocess({
+            inputBuffer: { getChannelData: () => new Float32Array(2048).fill(value) },
+          });
+      };
+      const turns = [];
+      api.utterance = async (pcm, hz, task) => turns.push({ pcm: new Int16Array(pcm.buffer), hz, task });
+      await q('.orb').onclick();
+      await click('steer', '1');
+      input(0.004, 6);
+      if (boundary === 'cancel') await click('cancel', '1');
+      if (boundary === 'verified') api.publish({ tasks: [{ id: '1', state: 'verified' }] });
+      if (boundary === 'switch') await click('steer', '2');
+      input(0.002, 1);
+      input(0.5, 6);
+      input(0, 13);
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0].task, boundary === 'switch' ? '2' : null);
+      assert.equal(turns[0].hz, rate);
+      assert.equal(turns[0].pcm.filter((x) => x === Math.round(0.004 * 32767)).length, 0);
+      assert.equal(turns[0].pcm.filter((x) => x === Math.round(0.002 * 32767)).length, 2048);
+    });
+  }
+}
