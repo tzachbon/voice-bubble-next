@@ -24,17 +24,22 @@ function example() {
     { kind: 'speech-accepted' },
     { kind: 'submitted', at: 35 },
     { kind: 'bound', owner: 'freefall.brain.loop', live: true },
-    { kind: 'observed', observation: 1 },
+    { kind: 'observed', observation: 1, at: 45 },
+    { kind: 'planning', observation: 1 },
     { kind: 'decision', command: 'press', tokens: 5, observation: 1, element: 2 },
     { kind: 'dispatch', action: 'a', observation: 1, element: 2 },
     { kind: 'dialogue-audio', task: null, at: 111 },
-    { kind: 'observed', observation: 2 },
+    { kind: 'observed', observation: 2, at: 201 },
+    { kind: 'planning', observation: 2 },
     { kind: 'decision', command: 'done', observation: 2, tokens: 14 },
-    { kind: 'observed', observation: 3 },
+    { kind: 'observed', observation: 3, at: 205 },
     { kind: 'readback', match: true, observation: 3, action: 'a', at: 208 },
     { kind: 'answer', observation: 3, action: 'a', at: 210 },
     { kind: 'audio', at: 300, final: true },
-  ].map((e) => ({ task: 1, session: 's', call: 'c', turn: 'turn', target: '7', revision: 0, pid: 9, ...e }));
+  ].map((e) => ({
+    model: require('../models.json').artifacts[1].name,
+    task: 1, session: 's', call: 'c', turn: 'turn', target: '7', revision: 0, pid: 9, ...e,
+  }));
   return { events, trace };
 }
 test('evidence rejects failed runs, unrelated speech, stale tasks and late dialogue', () => {
@@ -42,6 +47,13 @@ test('evidence rejects failed runs, unrelated speech, stale tasks and late dialo
   const { events, trace } = example();
   validate('overlap', events, trace);
   for (const change of [
+    ({ events }) => (events.find((e) => e.index === 1).at = 207),
+    ({ events }) => (events.at(-1).early = 'Paris. The budget is now $400.'),
+    ({ trace }) => (trace.find((e) => e.kind === 'planning').task = null),
+    ({ trace }) => (trace.findLast((e) => e.kind === 'planning').observation = 1),
+    ({ trace }) => (trace.find((e) => e.command === 'press').model = 'fake'),
+    ({ trace }) => (trace.find((e) => e.command === 'done').model = 'fake'),
+    ({ trace }) => (trace.find((e) => e.command === 'done').tokens = 0),
     ({ events }) => (events.at(-1).finding = events.at(-1).finding.replace('forty dollars', '$400')),
     ({ events }) => (events.at(-1).early += ' ' + events.at(-1).finding),
     ({ events }) => (events.at(-1).finding = 'Here you go'),

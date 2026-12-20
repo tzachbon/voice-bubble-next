@@ -21,7 +21,18 @@ An intermediate private installation on Windows build 26200 completed the two-ap
 | WPF tabs | 2331 | 2672 | 5049 |
 | Windows Forms list | 1914 | 2236 | 4629 |
 
-These single samples used Whisper small quantized, Qwen3-VL 4B Instruct and Kokoro af_heart. They carry no metered API cost. Hardware and energy costs were not measured. On this workload synthesis and recognition account for most of the delay. No 20-pair performance or quality comparison is available.
+A second Windows installation at `a0d3259` passed all eight offscreen scenarios. The archive SHA-256 was `8EEDBB4161E9C7F2062055005535C5B902CA3C2B3F452E21126E008D6C1221DD`. These are the two ordinary warm calls from that run, also in milliseconds.
+
+| Fixture | Selection / content event | Confirmed text | First finding audio |
+|---|---:|---:|---:|
+| WPF tabs | 4034 | 4267 | 6390 |
+| Windows Forms list | 3131 | 3400 | 5759 |
+
+The WPF call took 1720 ms to produce a transcript, then reached the first planner decision at 1950 ms. The selection took another 2084 ms. Audio began 2123 ms after verification. On Windows Forms, speech synthesis and playback startup took 2359 ms after verification. The observer recorded speech in the browser's output graph, before OS mute.
+
+On the same build, separate runs exercised a correction during selection, a concurrent question, both in one call, dropped playback, closing during transcription and losing the target after dispatch. The delayed runs intentionally held selection for 11 to 19 seconds. The lost target produced an unknown outcome with no card. Closing prevented submission and released the microphone. The stricter observer was also replayed against the sealed recordings. It rejects an observation that predates selection, a missing planner identity, a decision from another model, zero generated tokens and premature findings during the unrelated reply.
+
+These single samples used Whisper small quantized, Qwen3-VL 4B Instruct and Kokoro af_heart. They carry no metered API cost. Hardware and energy costs were not measured. No 20-pair performance or quality comparison is available.
 
 Independent observations come from disposable targets, virtual microphone input, a second transcription process using the same recognizer model and a tap before muted OS output. The observer records the requested clipboard write in memory. No real recipient, desktop document, physical speaker, hotkey owner or existing media session participates. This is installed **offscreen** evidence. It establishes neither clean-account acceptance nor audible hardware delivery. The production guide is wired to observed geometry with display, visibility and expiry guards. Visible multi-monitor behavior and focus preservation remain unverified.
 

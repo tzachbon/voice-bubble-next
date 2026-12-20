@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const planner = require('../models.json').artifacts[1].name;
 
 function hashes(dir) {
   const files = [
@@ -55,6 +56,7 @@ function validate(layout, events, trace) {
       [
         'submitted',
         'bound',
+        'planning',
         'decision',
         'observed',
         'dispatch',
@@ -67,6 +69,9 @@ function validate(layout, events, trace) {
       ].includes(e.kind)
     )
       assert.equal(e.task, task.task, e.kind);
+    if (['bound', 'planning', 'decision'].includes(e.kind)) assert.equal(e.model, planner);
+    if (e.kind === 'decision') assert.ok(Number.isSafeInteger(e.tokens) && e.tokens > 0);
+    if (e.kind === 'bound') assert.ok(e.live === true && e.owner === 'freefall.brain.loop');
     if (e.task != null) assert.equal(e.task, task.task);
     if (e.task != null || e.kind === 'dialogue-audio') {
       assert.equal(e.call, task.call);
@@ -76,8 +81,6 @@ function validate(layout, events, trace) {
   assert.equal(task.pid, fixture.pid);
   assert.equal(Number(task.target), fixture.handle);
   assert.equal(trace.filter((e) => e.kind === 'submitted').length, 1);
-  assert.ok(trace.some((e) => e.kind === 'bound' && e.live && e.owner === 'freefall.brain.loop'));
-  assert.ok(trace.some((e) => e.kind === 'decision' && e.command === 'press' && e.tokens > 0));
   assert.ok(!trace.some((e) => e.kind === 'geometry'));
   const visible = events.filter((e) => Number.isInteger(e.index));
   assert.deepEqual(
@@ -102,6 +105,7 @@ function validate(layout, events, trace) {
     observed && visible.at(-1).at <= observed.at && observed.at <= answer.at && answer.at <= result.finding,
   );
   const current = trace.filter((e) => e.task === task.task && e.revision === answer.revision);
+  assert.ok(current.some((e) => e.kind === 'bound'));
   const dispatch = current.find((e) => e.kind === 'dispatch' && e.action === answer.action);
   const press = current.find(
     (e) =>
@@ -119,11 +123,16 @@ function validate(layout, events, trace) {
   );
   const frames = current.filter((e) => e.kind === 'observed');
   assert.ok(press && done && frames.at(-1).observation === observed.observation);
+  assert.ok(visible.at(-1).at <= frames.at(-1).at && frames.at(-1).at <= observed.at);
+  const planFor = (decision) =>
+    current.find((e) => e.kind === 'planning' && e.observation === decision.observation);
   const chain = [
     frames.find((e) => e.observation === press.observation),
+    planFor(press),
     press,
     dispatch,
     frames.find((e) => e.observation === done.observation),
+    planFor(done),
     done,
     frames.at(-1),
     observed,
@@ -167,8 +176,10 @@ function validate(layout, events, trace) {
   assert.equal(transcript.match(alex ? /Thursday/gi : /Sunday/gi)?.length, 1);
   if (question) {
     const reply = trace.find((e) => e.kind === 'dialogue-audio');
-    assert.match(early, /\bParis\b/i);
-    assert.doesNotMatch(early, /\b(Alex|Thursday|Mira|Sunday|noon)\b/i);
+    assert.match(
+      early.trim(),
+      /^(?:(?:the )?capital(?: of france)? is |france['’]s capital is |it['’]s |it is )?paris[.!]?$/i,
+    );
     assert.ok(
       reply.at >= result.turns.at(-1).end && reply.at <= result.first && result.first < visible[1].at,
     );
