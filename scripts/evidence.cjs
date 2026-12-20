@@ -51,9 +51,13 @@ function ordered(...times) {
 
 function selection(trace, task, revision, start, effect) {
   const current = trace.filter((e) => e.task === task.task && e.revision === revision);
+  const frames = current.filter((e) => e.kind === 'observed');
+  // Projection 07 uses the first fresh frame, even if the planner later refreshes it.
+  assert.ok(trace.indexOf(start) < trace.indexOf(frames[0]));
+  ordered(start.at, ...frames.map((e) => e.at));
   const dispatch = current.find((e) => e.kind === 'dispatch');
   assert.ok(dispatch?.action && dispatch.element && dispatch.observation);
-  const frame = current.find((e) => e.kind === 'observed' && e.observation === dispatch.observation);
+  const frame = frames.find((e) => e.observation === dispatch.observation);
   const planFor = (decision) =>
     current.find((e) => e.kind === 'planning' && e.observation === decision.observation);
   const press = current.find(
@@ -74,8 +78,7 @@ function selection(trace, task, revision, start, effect) {
   // The instantaneous list fixture reports only its change event. The delayed
   // cases additionally require the actual start below to prove overlap.
   ordered(start.at, frame.at, dispatch.at, effect.started ?? effect.at, effect.at);
-  assert.ok(trace.indexOf(start) < trace.indexOf(frame));
-  return { current, dispatch, check, planFor };
+  return { current, frames, dispatch, check, planFor };
 }
 
 function validate(layout, events, trace) {
@@ -163,7 +166,7 @@ function validate(layout, events, trace) {
   assert.ok(
     observed && visible.at(-1).at <= observed.at && observed.at <= answer.at && answer.at <= result.finding,
   );
-  const { current, dispatch, check, planFor } = final;
+  const { current, frames, dispatch, check, planFor } = final;
   assert.equal(dispatch.action, answer.action);
   const done = current.find(
     (e) =>
@@ -172,7 +175,6 @@ function validate(layout, events, trace) {
       e.observation > dispatch.observation &&
       e.observation < observed.observation,
   );
-  const frames = current.filter((e) => e.kind === 'observed');
   assert.ok(done && frames.at(-1).observation === observed.observation);
   const after = frames.find((e) => e.observation === done.observation);
   ordered(visible.at(-1).at, after.at, frames.at(-1).at, observed.at);

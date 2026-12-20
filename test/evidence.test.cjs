@@ -136,3 +136,17 @@ test('both live decisions and native settlement precede the revised answer', () 
     assert.throws(() => validate('combined', altered.events, altered.trace));
   }
 });
+
+test('even an unused revised frame must follow native completion and settlement', () => {
+  const { events, trace } = redirected();
+  const first = trace.findIndex((e) => e.kind === 'observed' && e.revision === 1);
+  const extra = { ...trace[first], at: 175, observation: 0 };
+  trace.splice(first, 0, extra);
+  validate('combined', events, trace);
+  extra.at = 150;
+  assert.throws(() => validate('combined', events, trace));
+  extra.at = 175;
+  trace.splice(first, 1);
+  trace.splice(first - 1, 0, extra);
+  assert.throws(() => validate('combined', events, trace));
+});
