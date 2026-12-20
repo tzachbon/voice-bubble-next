@@ -158,14 +158,20 @@ async function trial(layout) {
           },
         },
       );
+    const output = readFileSync(path.join(dir, 'output.pcm'));
+    const offset = end.blocks.filter((b) => !b.finding).at(-1)?.end || 0;
+    writeFileSync(path.join(dir, 'finding.pcm'), output.subarray(offset * 2));
     if (process.env.VBN_REPLAY === '1') {
       const replay = trace.filter((e) => e.kind === 'audio' && e.call !== answers[0].call);
       assert.ok(replay.length && replay.every((e) => e.call && e.task === answers[0].task));
       assert.equal(replay.filter((e) => e.final).length, 1);
-      const spoken = transcribe('output.pcm').trim();
-      assert.ok(spoken);
-      assert.equal(transcribe('replay.pcm').trim(), spoken);
-      events.push({ replayed: spoken });
+      const spoken = transcribe('finding.pcm').trim();
+      const { normalize } = require('./evidence.cjs');
+      const replayed = transcribe('replay.pcm').trim();
+      assert.equal(end.card, events.find((e) => e.index === (redirect ? 2 : 1)).body);
+      assert.equal(normalize(spoken), normalize(end.card));
+      assert.equal(normalize(replayed), normalize(end.card));
+      events.push({ replayed, finding: spoken });
       return;
     }
     const audio = trace.filter((e) => e.kind === 'audio' && e.task === answers[0].task);
@@ -207,9 +213,6 @@ async function trial(layout) {
     assert.equal(end.copied, end.card);
     assert.ok(end.voiced > 1000);
     const transcript = transcribe('output.pcm').trim();
-    const output = readFileSync(path.join(dir, 'output.pcm'));
-    const offset = end.blocks.filter((b) => !b.finding).at(-1)?.end || 0;
-    writeFileSync(path.join(dir, 'finding.pcm'), output.subarray(offset * 2));
     const finding = offset ? transcribe('finding.pcm').trim() : transcript;
     let early;
     if (question) {

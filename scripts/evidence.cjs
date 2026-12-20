@@ -6,6 +6,15 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const planner = require('../models.json').artifacts[1].name;
 
+const normalize = (s) =>
+  s
+    .toLowerCase()
+    .replace(/\$40(?![\d.,]*\d)/g, 'forty dollars')
+    .replace(/\bmove\b/g, 'moved')
+    .replace(/[.,!?]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 function hashes(dir) {
   const files = [
     'observer.json',
@@ -190,14 +199,6 @@ function validate(layout, events, trace) {
   );
   assert.equal(trace.filter((e) => e.kind === 'audio' && e.final).length, 1);
   const { transcript, early, finding } = events.find((e) => e.transcript);
-  const normalize = (s) =>
-    s
-      .toLowerCase()
-      .replace(/\$40(?![\d.,]*\d)/g, 'forty dollars')
-      .replace(/\bmove\b/g, 'moved')
-      .replace(/[.,!?]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
   assert.equal(normalize(finding), normalize(result.card));
   // Cover the entire recording, including the gap between selection and readback.
   assert.equal(normalize(transcript), normalize(question ? early + ' ' + result.card : result.card));
@@ -287,4 +288,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { project, validate, complete };
+module.exports = { project, validate, complete, normalize };

@@ -216,6 +216,18 @@ test('replay after end uses output only and never activates the mic', async () =
   assert.ok(!events.includes('open') && !events.includes('call'));
 });
 
+test('Pause ends output-only replay without reactivating the microphone', async () => {
+  const { events, q, document } = renderer();
+  assert.equal(q('.pause').disabled, true);
+  await document.click({ target: { dataset: { command: 'repeat', task: '1' } } });
+  assert.equal(q('.pause').disabled, false);
+  assert.equal(q('.mute').disabled, true);
+  await q('.pause').onclick();
+  assert.ok(events.includes('closed') && events.includes('end'));
+  assert.ok(!events.includes('open') && !events.includes('call'));
+  assert.equal(q('.pause').disabled, true);
+});
+
 for (const rate of [16000, 48000]) {
   for (const boundary of ['cancel', 'verified', 'switch']) {
     test(`quiet audio stays with its armed task on ${boundary} at ${rate} Hz`, async () => {

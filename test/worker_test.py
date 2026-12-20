@@ -146,6 +146,10 @@ class Guards(unittest.TestCase):
     def test_independent_question_keeps_discussion_goals_on_desktop(self):
         for text in (
             "What changed in the discussion?",
+            "What changed in the current view?",
+            "What is visible in my current view?",
+            "What changed in this view?",
+            "What does the current view show?",
             "What changed in the conversations?",
             "What is in the other threads?",
             "Can you open the app?",
@@ -159,6 +163,7 @@ class Guards(unittest.TestCase):
             "What is an open syllable?",
             "Could you explain how to read music?",
             "Tell me about dolphins.",
+            "What is the current view on dark matter?",
         ):
             self.assertTrue(companion.independent_question(text), text)
 

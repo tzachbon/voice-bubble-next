@@ -22,7 +22,8 @@
   const pending = [];
   const authorized = new Set();
   function controls() {
-    q('.mute').disabled = q('.pause').disabled = !(stream || starting || muted);
+    q('.mute').disabled = !(stream || starting || muted);
+    q('.pause').disabled = q('.mute').disabled && !ctx;
     q('.mute').setAttribute('aria-pressed', String(muted));
   }
   root.dataset.compact = 'false';
@@ -71,6 +72,7 @@
     silence();
     ctx?.close();
     ctx = null;
+    controls();
     root.style.setProperty('--level', 0);
     root.dataset.state = 'disconnected';
     status('Tap to talk');
@@ -79,7 +81,6 @@
     steer = null;
     muted = false;
     release();
-    controls();
     await api.call(false);
   }
   function play() {
@@ -246,11 +247,10 @@
     muted = true;
     release();
     api.release();
-    controls();
     status('Muted');
   };
   q('.pause').title = 'Pause and stop tasks';
-  q('.pause').onclick = () => (stream || starting || muted ? end() : undefined);
+  q('.pause').onclick = () => (ctx || stream || starting || muted ? end() : undefined);
   q('.close').hidden = false;
   q('.close').onclick = end;
   window.addEventListener('keydown', (e) => {
@@ -293,6 +293,7 @@
       const gen = generation;
       try {
         ctx ??= new AudioContext();
+        controls();
         await ctx.resume();
         if (gen !== generation) return;
         if (!(await api.repeat(task))) throw Error('Unavailable');
@@ -313,7 +314,6 @@
       muted = false;
       steer = null;
       release();
-      controls();
       root.dataset.ready = 'false';
       root.dataset.state = 'error';
       return status(data);

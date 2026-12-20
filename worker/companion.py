@@ -35,7 +35,7 @@ def independent_question(text):
     )
     context = re.search(
         r"\b(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab)s?\b"
-        r"|\b(?:on screen|in this view|selected|what changed here)\b",
+        r"|\b(?:on screen|(?:this|(?:the |my )?current) view(?! (?:on|of|about)\b)|selected|what changed here)\b",
         request,
     )
     return not (action or context)
