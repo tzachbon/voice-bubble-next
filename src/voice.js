@@ -19,7 +19,6 @@
     steer,
     capturedSteer,
     visibleTasks = [],
-    activeTask,
     discardCorrection;
   const pending = [];
   const authorized = new Set();
@@ -201,9 +200,7 @@
           // A click during the trailing silence belongs to the next utterance.
           if (!speech) {
             capturedSteer = steer;
-            const task = steer
-              ? visibleTasks.find((t) => t.id === steer.task)
-              : activeTask;
+            const task = focus(visibleTasks);
             capturedFocus = task ? { task: task.id, revision: task.revision } : null;
           }
           speech += samples.length;
@@ -275,12 +272,16 @@
       if (stream && !output) status('Listening');
     }
   }
+  function focus(tasks) {
+    return steer
+      ? tasks.find((t) => t.id === steer.task)
+      : tasks.find((t) => ['running', 'attempted', 'checking'].includes(t.state));
+  }
   api.subscribe(({ tasks }) => {
+    const previous = focus(visibleTasks);
+    const next = focus(tasks);
+    if (previous?.id !== next?.id || previous?.revision !== next?.revision) discardCorrection?.();
     visibleTasks = tasks;
-    const next = tasks.find((t) => ['running', 'attempted', 'checking'].includes(t.state));
-    if (!steer && (activeTask?.id !== next?.id || activeTask?.revision !== next?.revision))
-      discardCorrection?.();
-    activeTask = next;
     for (const direction of [steer, capturedSteer]) {
       if (!direction) continue;
       const target = tasks.find((t) => t.id === direction.task);

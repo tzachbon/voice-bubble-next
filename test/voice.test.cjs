@@ -293,8 +293,8 @@ test('the focus of implicit corrections is frozen at speech onset, including no 
 });
 
 for (const rate of [16000, 48000]) {
-  for (const boundary of ['task', 'revision', 'arm', 'unchanged']) {
-    test(`quiet pre-roll follows implicit focus across ${boundary} at ${rate} Hz`, async () => {
+  for (const boundary of ['task', 'revision', 'arm', 'armed revision', 'unchanged', 'armed unchanged']) {
+    test(`quiet pre-roll follows focus across ${boundary} at ${rate} Hz`, async () => {
       const { api, q, document } = renderer(rate);
       await q('.orb').onclick();
       const input = (level, count) => {
@@ -306,8 +306,10 @@ for (const rate of [16000, 48000]) {
       const turns = [];
       api.utterance = async (pcm, hz, task, focus) => turns.push({ pcm: new Int16Array(pcm.buffer), focus });
       api.publish({ tasks: [{ id: '1', revision: 0, state: 'attempted' }] });
+      const armed = boundary.startsWith('armed');
+      if (armed) await document.click({ target: { dataset: { command: 'steer', task: '1' } } });
       input(0.004, 6);
-      const current = { id: boundary === 'task' ? '2' : '1', revision: Number(boundary === 'revision'), state: 'checking' };
+      const current = { id: boundary === 'task' ? '2' : '1', revision: Number(boundary.endsWith('revision')), state: 'checking' };
       api.publish({ tasks: [current] });
       if (boundary === 'arm') await document.click({ target: { dataset: { command: 'steer', task: '1' } } });
       input(0.002, 1);
@@ -316,7 +318,7 @@ for (const rate of [16000, 48000]) {
       assert.equal(turns.length, 1);
       assert.equal(turns[0].focus.task, current.id);
       assert.equal(turns[0].focus.revision, current.revision);
-      assert.equal(turns[0].pcm.includes(Math.round(0.004 * 32767)), boundary === 'unchanged');
+      assert.equal(turns[0].pcm.includes(Math.round(0.004 * 32767)), boundary.endsWith('unchanged'));
       assert.ok(turns[0].pcm.includes(Math.round(0.002 * 32767)));
     });
   }

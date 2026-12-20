@@ -33,17 +33,25 @@ def independent_question(text):
         r"(?:look at|show|open|read|click|select|switch|inspect|type|send|navigate|check|summari[sz]e)\b",
         request,
     )
-    # Bare nouns also occur in factual questions. Require a reference to the
-    # user's view or a direct question about its contents.
-    surface = r"(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab)s?"
-    context = re.search(
-        rf"\b(?:in|on|from) (?:this|these|my|the|your) (?:(?:current|active|selected|open|other) )?{surface}[?.!]*$"
-        rf"|\b(?:this|my|the) (?:current |active |selected )?{surface} (?:say|show|contain)s?\b"
-        r"|\b(?:in (?:this|(?:the |my )?current) view|what(?:'s| is) selected|what changed here)\b"
-        r"|\bcurrent view\b(?! (?:on|of|about)\b)",
-        request,
+    if action:
+        return False
+
+    # A question needs both a request for visible information and a reference
+    # to the view. The same noun in a general knowledge question isn't enough.
+    surface = r"(?:screen|discussion|conversation|thread|chat|channel|message|app|window|tab|view)s?"
+    reference = rf"(?:this|these|my|the|your) (?:(?:current|active|selected|open|other) )?{surface}\b"
+    question = re.sub(r"^(?:tell me|find out) ", "", request)
+    if re.match(r"what(?:'s| is) selected\b|what changed here\b", question):
+        return False
+    if re.match(rf"what (?:does|did|do) {reference} (?:say|show|contain|display)\b", question):
+        return False
+    inquiry = re.match(
+        r"what (?:changed|happened|has changed|did .+? (?:say|write|post|change))\b"
+        r"|what(?:'s| is| are| was| were) (?:visible |shown |new |displayed |the latest .+? )?(?:in|on|from)\b"
+        r"|(?:who|when) (?:wrote|said|posted|replied)\b",
+        question,
     )
-    return not (action or context)
+    return not (inquiry and re.search(rf"\b(?:in|on|from) {reference}", question))
 
 
 async def converse(client, text):
