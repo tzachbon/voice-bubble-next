@@ -19,7 +19,16 @@ const bubbleURL = pathToFileURL(file('bubble.html')).href;
 const settingsURL = pathToFileURL(file('index.html')).href;
 const target = app.commandLine.getSwitchValue('target-window');
 app.setPath('userData', root);
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
 let win, settings, prefs, operator;
+let loaded = false, revealRequested = false, startupNotice;
+app.on('second-instance', () => {
+  if (loaded && !win.isDestroyed()) win.showInactive();
+  else revealRequested = true;
+});
 let active = false;
 const overlay = new Overlay(BrowserWindow);
 function geometry(rect) {
@@ -50,6 +59,10 @@ const start = () =>
 const snapshot = () => ({ ...activity.snapshot(), preferences: prefs });
 const notify = (kind, data) => {
   if (kind === 'stopped') active = false;
+  if (!loaded) {
+    if (['stopped', 'error', 'ready'].includes(kind)) startupNotice = [kind, data];
+    return;
+  }
   if (win && !win.isDestroyed()) win.webContents.send('voice', kind, data);
 };
 function publish() {
@@ -88,6 +101,14 @@ app.whenReady().then(() => {
   } catch {}
   prefs = merge(saved);
   activity.setGuides(prefs.features.guides);
+  // Loading the worker needs neither a microphone nor a rendered window.
+  if (prefs.features.voice && prefs.features.computer && prefs.features.tasks && prefs.features.routine) {
+    try {
+      start();
+    } catch {
+      notify('error', 'Windows voice runtime missing. Run the local setup first.');
+    }
+  }
   win = windowFor({
     width: 540,
     height: 270,
@@ -182,7 +203,7 @@ app.whenReady().then(() => {
     const y = Math.max(area.y, Math.min(bounds.y + bounds.height - height, area.y + area.height - height));
     win.setBounds({ ...bounds, y, height });
   });
-  handle('utterance', (pcm, rate, steer, focus) => {
+  function validateAudio(pcm, rate) {
     if (
       !active ||
       !(pcm instanceof Uint8Array) ||
@@ -193,12 +214,19 @@ app.whenReady().then(() => {
       rate > 96000
     )
       throw Error('Invalid audio');
+  }
+  handle('prepare', (pcm, rate) => {
+    validateAudio(pcm, rate);
+    if (pcm.byteLength <= rate * 26) operator.prepare(pcm, rate);
+  });
+  handle('utterance', (pcm, rate, steer, focus) => {
+    validateAudio(pcm, rate);
     operator.submit(pcm, rate, steer, focus);
   });
   handle('cancel', (id) => operator?.cancel(id));
   handle('repeat', (id) => operator?.repeat(id));
   wc.on('render-process-gone', stop);
-  wc.on('did-start-navigation', stop);
+  wc.once('did-start-navigation', () => wc.on('did-start-navigation', stop));
   win.on('closed', () => {
     overlay.close();
     stop();
@@ -206,18 +234,18 @@ app.whenReady().then(() => {
   });
   if (!app.commandLine.hasSwitch('start-hidden')) win.once('ready-to-show', () => win.showInactive());
   win.loadFile(file('bubble.html')).then(() => {
+    loaded = true;
+    if (startupNotice) notify(...startupNotice);
+    if (revealRequested) win.showInactive();
     if (!app.commandLine.hasSwitch('no-shortcut')) {
-      globalShortcut.register(prefs.shortcut, () => {
+      const registered = globalShortcut.register(prefs.shortcut, () => {
         activation = { token: randomUUID(), capture: target || active ? null : capture() };
         win.showInactive();
         notify('toggle', activation.token);
       });
-    }
-    if (prefs.features.voice && prefs.features.computer && prefs.features.tasks && prefs.features.routine) {
-      try {
-        start();
-      } catch {
-        notify('error', 'Windows voice runtime missing. Run the local setup first.');
+      if (!registered) {
+        win.showInactive();
+        notify('shortcut-unavailable');
       }
     }
   });

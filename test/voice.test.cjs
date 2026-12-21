@@ -79,6 +79,14 @@ function renderer(rate = 16000) {
   return { events, q, api, document };
 }
 
+test('a busy shortcut remains visible across readiness without acquiring input', () => {
+  for (const sequence of [['ready', 'shortcut-unavailable'], ['shortcut-unavailable', 'ready']]) {
+    const { api, events, q } = renderer();
+    for (const event of sequence) api.send(event);
+    assert.match(q('.status span').textContent, /Shortcut busy/);
+    assert.ok(!events.includes('open'));
+  }
+});
 test('idle mute and pause cannot activate voice', async () => {
   for (const control of ['.mute', '.pause']) {
     const { events, q } = renderer();
@@ -349,5 +357,25 @@ test('synthesis failure closes output-only replay but preserves a live call', as
     assert.equal(events.includes('stop'), false);
     assert.equal(q('.pause').disabled, !live);
     assert.equal(q('.status span').textContent, 'Audio unavailable');
+  }
+});
+test('silent tail prepares identical samples, never commits early or loses resumed speech', async () => {
+  for (const resume of [false, true]) {
+    const { api, q } = renderer();
+    const prepared = [], submitted = [];
+    api.prepare = async (pcm) => prepared.push(pcm);
+    api.utterance = async (pcm) => submitted.push(pcm);
+    await q('.orb').onclick();
+    const feed = (...levels) => levels.forEach(level =>
+      api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}}));
+    feed(.5,.5,0,0);
+    assert.equal(prepared.length, 1);
+    assert.equal(submitted.length, 0);
+    if (resume) feed(.75,.75,0,0);
+    feed(0,0,0);
+    assert.equal(submitted.length, 1);
+    assert.equal(prepared.length, 1);
+    assert.equal(Buffer.from(prepared[0]).equals(Buffer.from(submitted[0])), !resume);
+    if (resume) assert.equal(submitted[0].length, 11 * 4096);
   }
 });

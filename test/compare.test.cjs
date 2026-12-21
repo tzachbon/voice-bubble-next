@@ -10,6 +10,17 @@ function pairs() {
   }));
 }
 
+test('startup has a separate gate requiring complete, faster launch-to-ready measurements', () => {
+  const rows = pairs();
+  assert.equal(summarize(rows).startupImproved, false);
+  for (const pair of rows) {
+    pair.before.startup = 8000;
+    pair.after.startup = 5000;
+  }
+  assert.equal(summarize(rows).startupImproved, true);
+  rows[0].after.startup = rows[1].after.startup = 8100;
+  assert.equal(summarize(rows).startupImproved, false);
+});
 test('paired results keep failures, reject speed at reduced accuracy and use nearest rank', () => {
   const rows = pairs();
   const good = summarize(rows);
@@ -70,4 +81,12 @@ test('historical recordings can support spoken timing but cannot prove the nativ
   assert.equal(report.spokenImproved, true);
   rows[0].after.nativeReads = 5;
   assert.equal(summarize(rows).spokenImproved, false);
+});
+test('slower verification or a slower first effect fails the timing gate despite faster speech', () => {
+  for (const metric of ['verified', 'firstEffect']) {
+    const rows = pairs();
+    rows[0].after[metric] = rows[1].after[metric] = 7700;
+    assert.equal(summarize(rows).spokenImproved, true);
+    assert.equal(summarize(rows).improved, false, metric);
+  }
 });

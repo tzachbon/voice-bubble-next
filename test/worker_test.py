@@ -298,6 +298,11 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
     async def test_waiting_goal_keeps_priority_during_terminal_cleanup(self):
         await self.exercise_voice("queue")
 
+    async def test_preparation_never_submits_and_only_reuses_identical_audio(self):
+        for scenario in ("match", "changed", "ended", "rate", "muted", "failed"):
+            with self.subTest(scenario=scenario):
+                await self.exercise_voice(scenario)
+
     async def test_transcription_while_planner_loads(self):
         await self.exercise_voice("planner")
 
@@ -360,6 +365,14 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
         recognized = "What is two plus two?" if scenario == "dialogue" else ""
         if scenario in ("mute", "terminal", "queue"):
             recognized = "Read the current discussion"
+        transcribed = []
+
+        def transcribe(data, rate):
+            transcribed.append((data, rate))
+            if scenario == "failed" and len(transcribed) == 1:
+                raise RuntimeError("preparation failed")
+            return recognized
+
         selection = asyncio.Event()
         result = asyncio.Event()
         closed = asyncio.Event()
@@ -390,7 +403,7 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 companion,
                 "Model",
-                return_value=SimpleNamespace(transcribe=lambda *_: recognized),
+                return_value=SimpleNamespace(transcribe=transcribe),
             ),
             patch.object(
                 companion, "load_voice", return_value=SimpleNamespace(create=create)
@@ -419,6 +432,21 @@ class VoiceWorker(unittest.IsolatedAsyncioTestCase):
             )
             job = asyncio.create_task(companion.main())
             try:
+                if scenario in ("match", "changed", "ended", "rate", "muted", "failed"):
+                    send("prepare", pcm="AAA=", rate=16000)
+                    await wait_for(lambda: bool(transcribed))
+                    self.assertFalse({"empty", "heard", "error", "submitted"} & set(events))
+                    if scenario == "ended":
+                        send("end")
+                    if scenario == "muted":
+                        send("mute")
+                        send("resume")
+                    send("submit", turn="final", pcm="AQI=" if scenario == "changed" else "AAA=",
+                         rate=48000 if scenario == "rate" else 16000)
+                    await wait_for(lambda: "empty" in events)
+                    self.assertEqual(len(transcribed), 1 if scenario == "match" else 2)
+                    self.assertNotIn("submitted", events)
+                    return
                 if scenario in ("mute", "terminal", "queue"):
                     send("bind", hwnd=7, owner=37)
                 send("submit", turn="one", pcm="AAA=", rate=16000)

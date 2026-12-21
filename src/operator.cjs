@@ -330,6 +330,9 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       call = randomUUID();
       send({ op: 'bind', hwnd, capture, bubble, owner: process.pid });
     },
+    prepare(pcm, rate) {
+      if (call) send({ op: 'prepare', pcm: Buffer.from(pcm).toString('base64'), rate });
+    },
     submit(pcm, rate, steer, captured) {
       const turn = randomUUID();
       submissions.add(turn);

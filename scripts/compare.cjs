@@ -12,6 +12,7 @@ function measure(dir) {
   assert.equal(layout, 'tabs');
   assert.equal(result.first, result.finding);
   const speechEnd = result.turns[0].end;
+  const ready = trace.find((e) => e.kind === 'ready')?.received;
   const frames = trace.filter((e) => e.kind === 'observed');
   // Previous builds emitted only frames. Never infer a native read count from them.
   const nativeReads = frames.at(-1).nativeReads ?? null;
@@ -21,6 +22,8 @@ function measure(dir) {
     ok: true,
     dir,
     speechEnd,
+    ...(result.launchedAt && ready ? { startup: ready - result.launchedAt } : {}),
+    reused: trace.some((e) => e.kind === 'recognition-reused'),
     firstEffect: visible[1].at - speechEnd,
     verified: answer.at - speechEnd,
     firstAudio: result.first - speechEnd,
@@ -43,7 +46,10 @@ function summarize(rows) {
         (call.nativeReads === 4 || (name === 'before' && call.nativeReads === null)),
       ).length,
     };
-    for (const key of ['firstEffect', 'verified', 'answerAudio']) {
+    stats.reused = calls.filter((call) => call.reused).length;
+    const metrics = ['firstEffect', 'verified', 'answerAudio'];
+    if (calls.every((call) => Number.isFinite(call.startup) && call.startup > 0)) metrics.push('startup');
+    for (const key of metrics) {
       const times = calls.map((call) => {
         if (!call.ok) return Infinity;
         assert.ok(Number.isFinite(call[key]), 'Missing ' + key);
@@ -65,8 +71,14 @@ function summarize(rows) {
     before.matched === rows.length &&
     after.matched === rows.length &&
     ['p50', 'p95'].every((k) => before.answerAudio[k] != null && after.answerAudio[k] < before.answerAudio[k]);
-  const improved = spokenImproved && before.counted === rows.length && after.counted === rows.length;
-  return { pairs: rows.length, before, after, spokenImproved, improved };
+  const verifiedImproved = rows.length >= 20 && before.matched === rows.length &&
+    after.matched === rows.length && ['verified', 'firstEffect'].every(metric =>
+      ['p50', 'p95'].every(k => after[metric][k] < before[metric][k]));
+  const startupImproved = !!(before.startup && after.startup && rows.length >= 20 &&
+    ['p50', 'p95'].every(k => after.startup[k] < before.startup[k]));
+  const improved = spokenImproved && verifiedImproved &&
+    before.counted === rows.length && after.counted === rows.length;
+  return { pairs: rows.length, before, after, spokenImproved, verifiedImproved, startupImproved, improved };
 }
 
 async function compare() {
@@ -125,7 +137,8 @@ async function compare() {
     fs.writeFileSync(output, JSON.stringify({ mode, requestSha256, builds, rows, summary }, null, 2));
     console.log('pair', i + 1, JSON.stringify(summary));
   }
-  if (!summarize(rows).improved) process.exitCode = 1;
+  const score = summarize(rows);
+  if (!score.improved || (mode === 'startup' && !score.startupImproved)) process.exitCode = 1;
 }
 if (require.main === module) compare().catch((error) => { console.error(error); process.exitCode = 1; });
 module.exports = { summarize, measure };

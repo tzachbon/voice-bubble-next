@@ -7,6 +7,7 @@ const dir = process.env.VBN_PROBE;
 const exe = process.env.VBN_EXE;
 (async () => {
   const profile = path.join(dir, 'profile');
+  const launchedAt = Date.now();
   const app = await _electron.launch({
     executablePath: exe || require('electron'),
     args: [
@@ -183,6 +184,7 @@ const exe = process.env.VBN_EXE;
             'OBS ' +
               JSON.stringify({
                 ...ui,
+                launchedAt,
                 copied,
                 turns: await evaluate('turns'),
                 voiced: (blocks.reduce((n, block) => n + block.size, 0) * 1000) / rate,

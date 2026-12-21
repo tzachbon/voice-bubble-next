@@ -380,14 +380,33 @@ async def main():
             targets.pop(key).close()
         advance()
 
-    async def process_turn(msg, call, destination, epoch):
+    async def prepare(msg):
+        # Only this recognizer touches the model. No provisional transcript
+        # reaches the operator, conversation, display or history.
         try:
             async with recognition_lock:
-                if call != generation:
-                    return
-                text = await asyncio.to_thread(
+                return await asyncio.to_thread(
                     asr.transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
                 )
+        except Exception:
+            return None
+
+    async def process_turn(msg, call, destination, epoch, prediction):
+        try:
+            text = None
+            if prediction:
+                original, job = prediction
+                if all(original[k] == msg[k] for k in ("call", "rate", "pcm")):
+                    text = await job
+                    if text is not None and call == generation:
+                        emit("recognition-reused", turn=msg["turn"])
+            if text is None:
+                async with recognition_lock:
+                    if call != generation:
+                        return
+                    text = await asyncio.to_thread(
+                        asr.transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
+                    )
             if call != generation:
                 return
             if not text.strip():
@@ -460,9 +479,12 @@ async def main():
         return
     ready = asyncio.create_task(announce_ready())
     inputs = set()
+    prediction = None
     while line := await asyncio.to_thread(sys.stdin.buffer.readline):
         msg = json.loads(line)
         call_id.set(msg["call"])
+        if msg["op"] in ("end", "bind", "mute", "interrupt", "cancel"):
+            prediction = None
         if msg["op"] == "bind":
             bound = None
             try:
@@ -493,11 +515,14 @@ async def main():
         elif msg["op"] == "repeat":
             revisions.setdefault(msg["task"], msg["revision"])
             schedule(speak(msg["task"], msg["revision"], msg["text"], speech_epoch))
+        elif msg["op"] == "prepare" and not muted and not prediction and not recognition_lock.locked():
+            prediction = (msg, asyncio.create_task(prepare(msg)))
         elif msg["op"] == "submit" and msg["turn"] not in turns:
             turns.add(msg["turn"])
             work = asyncio.create_task(
-                process_turn(msg, generation, bound, speech_epoch)
+                process_turn(msg, generation, bound, speech_epoch, prediction)
             )
+            prediction = None
             inputs.add(work)
             work.add_done_callback(inputs.discard)
     await ready
