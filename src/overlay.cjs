@@ -4,7 +4,11 @@ const path=require('node:path');
 // setContentProtection is defense in depth, not proof of exclusion on every OS.
 class Overlay {
   constructor(BrowserWindow){this.Window=BrowserWindow;this.window=null;this.timer=null;this.generation=0;}
-  hide(){this.generation++;clearTimeout(this.timer);this.window?.hide();}
+  hide(){
+    this.generation++;clearTimeout(this.timer);
+    if(this.window?.isDestroyed?.())this.window=null;
+    this.window?.hide();
+  }
   async show(guide){
     this.hide();if(!guide)return;
     if(![guide.x,guide.y,guide.width,guide.height,guide.expires].every(Number.isFinite)||guide.width<=0||guide.height<=0||guide.expires<=performance.now())return;

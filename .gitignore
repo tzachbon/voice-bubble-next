@@ -8,3 +8,4 @@ local-only/
 *.wav
 *.pcm
 *.jsonl
+__pycache__/

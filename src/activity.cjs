@@ -44,10 +44,10 @@ class Activity {
     if(t.history.length>100)t.history.shift();
     return t.revision;
   }
-  cancel(key) {
+  cancel(key, uncertain=false) {
     const t = this.tasks.get(key); if (!t || terminal.has(t.state)) return false;
-    t.revision++; t.state = t.pendingEffect ? 'unknown' : 'cancelled'; this.clear(key);
-    t.history.push({revision:t.revision, state:t.state, label:t.pendingEffect ? 'Stopped. The last action needs readback.' : 'Cancelled before dispatch.'});
+    t.revision++; t.state = t.pendingEffect||uncertain ? 'unknown' : 'cancelled'; this.clear(key);
+    t.history.push({revision:t.revision, state:t.state, label:t.state==='unknown' ? 'Stopped. The last action needs readback.' : 'Cancelled before dispatch.'});
     if(t.history.length>100)t.history.shift();
     return true;
   }
@@ -57,7 +57,9 @@ class Activity {
     t.observationSeq=o.seq;
     // Receipt time is local. Worker timestamps cannot extend the guide lifetime.
     this.clear(t.id);
-    if (o.result === 'verified' && text(o.summary) && o.summary.length && o.afterAction === true) {
+    if (o.result === 'verified' && o.afterAction === true) {
+      // The short status limit does not apply to a verbatim, copyable finding.
+      if (typeof o.summary !== 'string' || !o.summary.trim()) return false;
       t.state = 'verified'; t.result = o.summary; t.pendingEffect=false;
       t.history.push({revision:t.revision, state:'verified', label:o.summary, observation:o.observation});
       if(t.history.length>100)t.history.shift();
