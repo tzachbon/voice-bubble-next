@@ -127,7 +127,7 @@
       if (!voiced) {
         if (!part.retried && authorized.has(speech)) pending.unshift({ ...part, retried: true });
         else {
-          if (stream) silence();
+          if (stream || starting) silence();
           else release();
           root.dataset.state = 'error';
           return status('No output audio. The card is still available.');
@@ -140,7 +140,7 @@
         if (stream) {
           root.dataset.state = 'listening';
           status('Listening');
-        } else if (!pending.length) release();
+        } else if (!starting && !pending.length) release();
       }
       play();
     }

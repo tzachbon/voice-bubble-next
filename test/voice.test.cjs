@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const voice = readFileSync(require.resolve('../src/voice.js'), 'utf8');
 
-function renderer(rate = 16000, resume) {
+function renderer(rate = 16000, resume, microphone) {
   const events = [],
     elements = new Map();
   const q = (name) => {
@@ -45,6 +45,7 @@ function renderer(rate = 16000, resume) {
   };
   const noop = () => {};
   vm.runInNewContext(voice, {
+    setTimeout, clearTimeout,
     window: { companion: api, addEventListener: noop },
     document,
     localStorage: { getItem: noop, setItem: noop },
@@ -55,6 +56,7 @@ function renderer(rate = 16000, resume) {
       mediaDevices: {
         async getUserMedia() {
           events.push('open');
+          await microphone?.();
           return { getTracks: () => [track], getAudioTracks: () => [track] };
         },
       },
@@ -67,6 +69,10 @@ function renderer(rate = 16000, resume) {
       resume() { return resume?.(); }
       close() {
         events.push('closed');
+      }
+      createBuffer() { return { copyToChannel: noop }; }
+      createBufferSource() {
+        return (api.source = { connect: noop, disconnect: noop, start: noop });
       }
       createScriptProcessor() {
         return (api.processor = { connect: noop, disconnect: noop });
@@ -100,6 +106,24 @@ test('a slow audio device cannot consume input before capture is ready or after 
     await opening;
     assert.equal(events.includes('open'), !cancel);
   }
+});
+test('playback finishing during unmute cannot release a pending microphone', async () => {
+  const gate = Promise.withResolvers();
+  let delay = false;
+  const { events, q, api } = renderer(16000, undefined, () => delay && gate.promise);
+  await q('.orb').onclick();
+  q('.mute').onclick();
+  delay = true;
+  const opening = q('.mute').onclick();
+  await new Promise(setImmediate);
+  api.send('synthesizing', 'id');
+  api.send('audio', { speech: 'id', rate: 16000, pcm: new Float32Array([1]), final: true });
+  api.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([1]) } });
+  api.source.onended();
+  gate.resolve();
+  await opening;
+  assert.equal(events.filter(x => x === 'stop').length, 1);
+  assert.equal(q('.status span').textContent, 'Listening');
 });
 test('idle mute and pause cannot activate voice', async () => {
   for (const control of ['.mute', '.pause']) {
