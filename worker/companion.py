@@ -66,9 +66,10 @@ def independent_question(text):
     if re.search(r"\b(?:discussions?|conversations?|threads?|chats?|channels?)$", target.group()):
         # Past activity in the named discussion requires evidence. Capability
         # questions and instructions about how to reply remain conversational.
+        subject = r"[\w'-]+(?: [\w'-]+)?"
         if re.fullmatch(
-            r"(?:did|has|have) (?!.*\b(?:how|to|can|could|should)\b).+? "
-            r"(?:reply|respond|comment|post|write|change|replied|responded|commented|posted|written|changed)"
+            rf"did {subject} (?:reply|respond|comment|post|write|change)"
+            rf"|(?:has|have) {subject} (?:replied|responded|commented|posted|written|changed)"
             r"|(?:is|are|was|were|has|have) there (?:been )?(?:any )?(?:new )?"
             r"(?:messages?|updates?|posts?|repl(?:y|ies)|comments?|changes?)",
             inquiry,

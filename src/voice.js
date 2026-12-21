@@ -167,6 +167,10 @@
     try {
       await api.call(true, token);
       if (generation !== gen) return;
+      // Finish starting the audio device before the live input clock begins.
+      ctx = new AudioContext();
+      await ctx.resume();
+      if (generation !== gen) return;
       const media = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true },
       });
@@ -175,9 +179,6 @@
         return;
       }
       stream = media;
-      ctx = new AudioContext();
-      await ctx.resume();
-      if (generation !== gen) return;
       let chunks = [],
         speech = 0,
         capturedFocus,

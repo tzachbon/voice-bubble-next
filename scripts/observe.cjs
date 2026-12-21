@@ -36,6 +36,11 @@ const exe = process.env.VBN_EXE;
         window.output=[];
         window.blocks=[];
         window.turns=[];
+        // This isolated profile receives only the fixture recording. Retain
+        // the visible transcript locally if a failed call never yields a card.
+        window.captions=[];
+        const line=document.querySelector('.heard-line');
+        new MutationObserver(()=>captions.push(line.textContent)).observe(line,{childList:true});
         const bubble=document.querySelector('.bubble');
         const readiness=new MutationObserver(checkReady);
         function checkReady(){
@@ -214,7 +219,8 @@ const exe = process.env.VBN_EXE;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw Error('No audible result');
+    console.log('OBS ' + JSON.stringify({ captions: await evaluate('window.captions') }));
+    throw Error('No verified card with audible findings');
   } finally {
     await app.close();
   }

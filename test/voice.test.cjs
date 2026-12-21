@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const voice = readFileSync(require.resolve('../src/voice.js'), 'utf8');
 
-function renderer(rate = 16000) {
+function renderer(rate = 16000, resume) {
   const events = [],
     elements = new Map();
   const q = (name) => {
@@ -64,7 +64,7 @@ function renderer(rate = 16000) {
       constructor() {
         events.push('context');
       }
-      resume() {}
+      resume() { return resume?.(); }
       close() {
         events.push('closed');
       }
@@ -85,6 +85,20 @@ test('a busy shortcut remains visible across readiness without acquiring input',
     for (const event of sequence) api.send(event);
     assert.match(q('.status span').textContent, /Shortcut busy/);
     assert.ok(!events.includes('open'));
+  }
+});
+test('a slow audio device cannot consume input before capture is ready or after cancellation', async () => {
+  for (const cancel of [false,true]) {
+    const gate = Promise.withResolvers();
+    const { events, q } = renderer(16000, () => gate.promise);
+    const opening = q('.orb').onclick();
+    await new Promise(setImmediate);
+    assert.ok(events.includes('context'));
+    assert.ok(!events.includes('open'));
+    if (cancel) await q('.close').onclick();
+    gate.resolve();
+    await opening;
+    assert.equal(events.includes('open'), !cancel);
   }
 });
 test('idle mute and pause cannot activate voice', async () => {
