@@ -12,8 +12,9 @@ function launch() {
     whenReady: () => Promise.resolve(), commandLine: { getSwitchValue: () => '', hasSwitch: () => true },
   });
   const events = [], load = Promise.withResolvers();
-  let notify;
+  let notify, contents;
   class BrowserWindow extends EventEmitter {
+    constructor(){ super(); contents = this.webContents; }
     webContents = Object.assign(new EventEmitter(), {
       session: {setPermissionCheckHandler() {}, setPermissionRequestHandler() {}},
       setWindowOpenHandler() {}, send(channel, kind) { events.push(kind); },
@@ -38,8 +39,16 @@ function launch() {
   };
   vm.runInNewContext('(function(require){'+source+'})', { process, __dirname, structuredClone, performance })(
     (name) => modules[name] ?? require(name));
-  return { events, load, app, ready: () => notify('ready') };
+  return { events, load, app, ready: () => notify('ready'), crash: () => contents.emit('render-process-gone') };
 }
+test('a renderer crash closes the primary instead of revealing a dead window', async () => {
+  const { events, load, app, crash } = launch();
+  load.resolve();
+  await new Promise(setImmediate);
+  crash();
+  app.emit('second-instance');
+  assert.deepEqual(events, ['start', 'stop', 'quit']);
+});
 test('a rejected first navigation closes the warmed worker and releases the primary', async () => {
   const { events, load } = launch();
   await new Promise(setImmediate);

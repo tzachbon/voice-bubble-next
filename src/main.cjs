@@ -24,8 +24,9 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 let win, settings, prefs, operator;
-let loaded = false, revealRequested = false, startupNotice;
+let loaded = false, revealRequested = false, startupNotice, exiting = false;
 app.on('second-instance', () => {
+  if (exiting) return;
   if (loaded && !win.isDestroyed()) win.showInactive();
   else revealRequested = true;
 });
@@ -66,6 +67,7 @@ const notify = (kind, data) => {
   if (win && !win.isDestroyed()) win.webContents.send('voice', kind, data);
 };
 function publish() {
+  if (exiting) return;
   const state = snapshot();
   if (state.guide) overlay.show(state.guide).catch(() => overlay.hide());
   else overlay.hide();
@@ -218,7 +220,14 @@ app.whenReady().then(() => {
   });
   handle('cancel', (id) => operator?.cancel(id));
   handle('repeat', (id) => operator?.repeat(id));
-  wc.on('render-process-gone', stop);
+  const failed = () => {
+    if (exiting) return;
+    exiting = true;
+    loaded = false;
+    stop();
+    app.quit();
+  };
+  wc.on('render-process-gone', failed);
   wc.once('did-start-navigation', () => wc.on('did-start-navigation', stop));
   win.on('closed', () => {
     overlay.close();
@@ -227,6 +236,7 @@ app.whenReady().then(() => {
   });
   if (!app.commandLine.hasSwitch('start-hidden')) win.once('ready-to-show', () => win.showInactive());
   win.loadFile(file('bubble.html')).then(() => {
+    if (exiting) return;
     loaded = true;
     if (startupNotice) notify(...startupNotice);
     if (revealRequested) win.showInactive();
@@ -241,10 +251,7 @@ app.whenReady().then(() => {
         notify('shortcut-unavailable');
       }
     }
-  }, () => {
-    stop();
-    app.quit();
-  });
+  }, failed);
 });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();

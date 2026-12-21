@@ -44,8 +44,10 @@ const exe = process.env.VBN_EXE;
             readiness.disconnect();
           }
         }
-        readiness.observe(bubble,{attributes:true,attributeFilter:['data-ready']});
-        checkReady();
+        // If readiness predates attachment there is no observed transition.
+        // Leave the timestamp missing so startup comparisons fail closed.
+        if(bubble.dataset.ready!=='true')
+          readiness.observe(bubble,{attributes:true,attributeFilter:['data-ready']});
         const open=AudioContext.prototype.createMediaStreamSource;
         AudioContext.prototype.createMediaStreamSource=function(stream){
           window.mic=stream;

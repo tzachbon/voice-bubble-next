@@ -20,6 +20,10 @@ test('startup has a separate gate requiring complete, faster launch-to-ready mea
   assert.equal(summarize(rows).startupImproved, true);
   rows[0].after.startup = rows[1].after.startup = 8100;
   assert.equal(summarize(rows).startupImproved, false);
+  assert.equal(summarize(rows, 'startup').improved, false);
+  delete rows[0].after.startup;
+  assert.equal(summarize(rows, 'startup').improved, false);
+  assert.equal(summarize(rows, 'ready').improved, true);
 });
 test('paired results keep failures, reject speed at reduced accuracy and use nearest rank', () => {
   const rows = pairs();

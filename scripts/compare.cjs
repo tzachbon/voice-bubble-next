@@ -33,7 +33,7 @@ function measure(dir) {
   };
 }
 
-function summarize(rows) {
+function summarize(rows, mode = 'ready') {
   function side(name) {
     const calls = rows.map((pair) => pair[name]);
     const stats = {
@@ -73,7 +73,7 @@ function summarize(rows) {
       ['p50', 'p95'].every(k => after[metric][k] < before[metric][k]));
   const startupImproved = !!(before.startup && after.startup && rows.length >= 20 &&
     ['p50', 'p95'].every(k => after.startup[k] < before.startup[k]));
-  const improved = spokenImproved && verifiedImproved &&
+  const improved = spokenImproved && verifiedImproved && (mode !== 'startup' || startupImproved) &&
     before.counted === rows.length && after.counted === rows.length;
   return { pairs: rows.length, before, after, spokenImproved, verifiedImproved, startupImproved, improved };
 }
@@ -130,12 +130,11 @@ async function compare() {
       }
     }
     rows.push(pair);
-    const summary = summarize(rows);
+    const summary = summarize(rows, mode);
     fs.writeFileSync(output, JSON.stringify({ mode, requestSha256, builds, rows, summary }, null, 2));
     console.log('pair', i + 1, JSON.stringify(summary));
   }
-  const score = summarize(rows);
-  if (!score.improved || (mode === 'startup' && !score.startupImproved)) process.exitCode = 1;
+  if (!summarize(rows, mode).improved) process.exitCode = 1;
 }
 if (require.main === module) compare().catch((error) => { console.error(error); process.exitCode = 1; });
 module.exports = { summarize, measure };
