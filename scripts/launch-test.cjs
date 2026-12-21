@@ -18,13 +18,23 @@ const assert = require('node:assert/strict');
     const page = await app.firstWindow();
     await app.evaluate(({BrowserWindow}) => {
       globalThis.shows = 0;
-      BrowserWindow.getAllWindows()[0].showInactive = () => { globalThis.shows++; };
+      globalThis.revealed = new Promise(resolve => {
+        BrowserWindow.getAllWindows()[0].showInactive = () => { globalThis.shows++; resolve(); };
+      });
     });
     const child = spawn(executablePath, args, {env, windowsHide:true, stdio:'ignore'});
     const timer = setTimeout(() => child.kill(), 8000);
     const [exit] = await once(child,'exit');
     clearTimeout(timer);
     assert.equal(exit, 0, 'Duplicate launch must exit on its own');
+    await app.evaluate(async () => {
+      let timeout;
+      try {
+        await Promise.race([globalThis.revealed, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error('No reveal after duplicate launch')), 8000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    });
     const info = await app.evaluate(({BrowserWindow}) => ({
       shown: globalThis.shows, visible: BrowserWindow.getAllWindows()[0].isVisible(),
       count: process._getActiveHandles().filter(h=>h.spawnargs?.some(a=>a.endsWith('companion.py'))).length,

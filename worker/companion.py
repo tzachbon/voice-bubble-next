@@ -63,6 +63,17 @@ def independent_question(text):
     # Require a request for visible state or communication content on every
     # surface. "What is ... in the chat?" alone can be a general question.
     inquiry = question[:target.start()].strip()
+    if re.search(r"\b(?:discussions?|conversations?|threads?|chats?|channels?)$", target.group()):
+        # Past activity in the named discussion requires evidence. Capability
+        # questions and instructions about how to reply remain conversational.
+        if re.fullmatch(
+            r"(?:did|has|have) (?!.*\b(?:how|to|can|could|should)\b).+? "
+            r"(?:reply|respond|comment|post|write|change|replied|responded|commented|posted|written|changed)"
+            r"|(?:is|are|was|were|has|have) there (?:been )?(?:any )?(?:new )?"
+            r"(?:messages?|updates?|posts?|repl(?:y|ies)|comments?|changes?)",
+            inquiry,
+        ):
+            return False
     return not re.fullmatch(
         r"what(?: changed| happened| has changed|'s changed|'s happened)"
         r"|what(?:'s| is| was| are| were)(?: visible| displayed| shown| new| open| selected| happening| going on)?"
