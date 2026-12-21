@@ -12,7 +12,6 @@ function measure(dir) {
   assert.equal(layout, 'tabs');
   assert.equal(result.first, result.finding);
   const speechEnd = result.turns[0].end;
-  const ready = trace.find((e) => e.kind === 'ready')?.received;
   const frames = trace.filter((e) => e.kind === 'observed');
   // Previous builds emitted only frames. Never infer a native read count from them.
   const nativeReads = frames.at(-1).nativeReads ?? null;
@@ -22,8 +21,7 @@ function measure(dir) {
     ok: true,
     dir,
     speechEnd,
-    ...(result.launchedAt && ready ? { startup: ready - result.launchedAt } : {}),
-    reused: trace.some((e) => e.kind === 'recognition-reused'),
+    ...(result.launchedAt && result.readyAt ? { startup: result.readyAt - result.launchedAt } : {}),
     firstEffect: visible[1].at - speechEnd,
     verified: answer.at - speechEnd,
     firstAudio: result.first - speechEnd,
@@ -46,7 +44,6 @@ function summarize(rows) {
         (call.nativeReads === 4 || (name === 'before' && call.nativeReads === null)),
       ).length,
     };
-    stats.reused = calls.filter((call) => call.reused).length;
     const metrics = ['firstEffect', 'verified', 'answerAudio'];
     if (calls.every((call) => Number.isFinite(call.startup) && call.startup > 0)) metrics.push('startup');
     for (const key of metrics) {

@@ -34,6 +34,14 @@ function transport(t) {
     );
   return { api, activity, event, notifications, writes, child };
 }
+test('only an idle worker primes the encoder, without receiving speech', (t) => {
+  const { api, writes, event } = transport(t);
+  event('ready', { call: null });
+  assert.equal(writes.filter(m => m.op === 'prime').length, 0);
+  api.end();
+  event('ready', { call: null });
+  assert.deepEqual(writes.at(-1), { op: 'prime', call: null });
+});
 test('fatal worker loss signals mic release exactly once', (t) => {
   const { child, notifications } = transport(t);
   child.emit('exit', 1);
@@ -179,16 +187,4 @@ test('a replacement worker can replay only the selected retained result', (t) =>
     event('audio', { ...packet, call: writes.at(-1).call });
     assert.deepEqual(notifications, ['audio']);
   }
-});
-test('recognition preparation is scoped to the call and cannot admit a task', (t) => {
-  const {api,writes,activity,event}=transport(t);
-  api.prepare([3,4],16000);
-  const preview=writes.at(-1);
-  assert.equal(preview.op,'prepare');
-  assert.equal(preview.turn,undefined);
-  event('submitted',{turn:preview.turn,title:'Unconfirmed'});
-  assert.equal(activity.tasks.size,0);
-  api.end();
-  api.prepare([3,4],16000);
-  assert.equal(writes.at(-1).op,'end');
 });

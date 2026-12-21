@@ -19,6 +19,8 @@ npm start
 
 Focus a disposable app and press Ctrl+Shift+Space. The shortcut captures the foreground window immediately and starts or ends a call. Clicking the orb alone starts a conversation without choosing a desktop target. On Windows, UI Automation must expose a uniquely named tab or list item in an accessible navigation group. The companion binds the window, process and process creation time for the call. It skips passwords, offscreen elements and text entry fields. A change of focus outside the target and bubble prevents selection. Each planner response is checked against the local server's loaded model digest before use. This assumes a trusted local server.
 
+Opening the preview again shows the existing bubble without starting a call. If the shortcut is busy the bubble reports it. Launching loads the local models and leaves the microphone closed. On supported systems the idle worker primes Whisper's encoder with zero input. A real utterance interrupts this optimization. Only final audio enters transcription.
+
 Use the task history to change direction or stop. Mute releases the microphone. **End the call** to stop work. Speak again on a retained result plays it without reopening the microphone after the call. While muted, unmute first or end the call. Settings contains the guides preference and a prototype onboarding flow. Permission readiness and the other access toggles are incomplete.
 
 The application keeps the Freefall database in its local profile. It contains spoken goals, corrections and action history. Debug timing events are opt-in with `--trace-operator`. There is no automatic upload or retention manager. Keep the entire profile private.
@@ -30,9 +32,12 @@ Before updating a private installation, save a copy of its `artifacts/installed.
 ```powershell
 node scripts/compare.cjs artifacts/baseline.json ready 20
 node scripts/compare.cjs artifacts/baseline.json startup 20
+node scripts/launch-test.cjs
 ```
 
 Each pair alternates build order and uses one identical prerecorded request in a fresh WPF fixture starting at Settings. Ready waits for the models to load. Startup begins talking as soon as the bubble opens. The local planner service is shared, so startup measures application startup with a running service. Keep the same hardware, local server, model manifest and observer throughout. The command records all attempts under the printed local directory. It reports speech-end offsets in milliseconds. Failed attempts count as infinite latency (null if a percentile lands on a failure). A spoken latency improvement requires at least 20 pairs, complete and correct evidence on both sides, and lower median and 95th percentile time to the spoken finding. Each Settings trial must have two planning requests, one dispatch and three observed frames. The worker also checks the target again just before selection. That makes four native reads. For older baselines without read counters, the report leaves the count unknown. It can report a spoken improvement but exits nonzero because the full read budget is unverified. Check the separate first effect and verification timings for regressions. The observer still requires the native selection, fresh readback, full spoken answer, clipboard result and mic release.
+
+Both modes require faster median and 95th percentile times to first effect, verified result and spoken finding. Startup also requires improvement from process launch to the renderer's ready state. The separate launch test starts the installed preview hidden, intercepts the reveal request and checks that relaunch leaves one worker with the mic idle.
 
 ## Run the Windows acceptance probes
 

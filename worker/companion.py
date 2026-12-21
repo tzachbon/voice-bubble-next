@@ -13,6 +13,7 @@ from pathlib import Path
 
 import httpx
 import onnxruntime as ort
+from freefall.audio import local_speech
 from freefall.audio.local_speech import Model
 from freefall.tasks import TaskStore
 from operator_loop import MODEL, Navigation, check_model
@@ -132,8 +133,27 @@ async def wait_native(pending):
     await asyncio.gather(asyncio.shield(pending), return_exceptions=True)
 
 
+def prime_encoder(asr, options):
+    # The pinned onnx-asr WhisperHf adapter owns this session. A single
+    # encoder run initializes its buffers without decoding synthetic speech.
+    import numpy as np
+
+    if options.terminate:
+        return
+    try:
+        encoder = asr.asr.asr._encoder
+        encoder.run(None, {"input_features": np.zeros((1, 80, 3000), np.float32)}, options)
+    except Exception:
+        if not options.terminate:
+            emit("warmup-skipped")
+
+
 async def main():
     store = TaskStore(sys.argv[1], session=uuid.uuid4().hex)
+    # Avoid creating and deleting a rollback journal for each Freefall event.
+    # Keep full commit durability, including across an interrupted selection.
+    store.db.execute("PRAGMA journal_mode=WAL").fetchone()
+    store.db.execute("PRAGMA synchronous=FULL")
     # Never automatically replay a dispatch following process loss.
     for row in store.list():
         if row.status != "done":
@@ -172,6 +192,12 @@ async def main():
             return
         emit("voice-ready")
         emit("ready")
+
+    async def prime():
+        if not turns and not bound and not muted and not priming.terminate:
+            async with recognition_lock:
+                await asyncio.to_thread(prime_encoder, asr, priming)
+                emit("warmup-ended", interrupted=priming.terminate)
 
     current = None
     revisions = {}
@@ -380,33 +406,14 @@ async def main():
             targets.pop(key).close()
         advance()
 
-    async def prepare(msg):
-        # Only this recognizer touches the model. No provisional transcript
-        # reaches the operator, conversation, display or history.
+    async def process_turn(msg, call, destination, epoch):
         try:
             async with recognition_lock:
-                return await asyncio.to_thread(
+                if call != generation:
+                    return
+                text = await asyncio.to_thread(
                     asr.transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
                 )
-        except Exception:
-            return None
-
-    async def process_turn(msg, call, destination, epoch, prediction):
-        try:
-            text = None
-            if prediction:
-                original, job = prediction
-                if all(original[k] == msg[k] for k in ("call", "rate", "pcm")):
-                    text = await job
-                    if text is not None and call == generation:
-                        emit("recognition-reused", turn=msg["turn"])
-            if text is None:
-                async with recognition_lock:
-                    if call != generation:
-                        return
-                    text = await asyncio.to_thread(
-                        asr.transcribe, base64.b64decode(msg["pcm"]), msg["rate"]
-                    )
             if call != generation:
                 return
             if not text.strip():
@@ -471,21 +478,27 @@ async def main():
     # Keep stdin buffered until the recognizer can consume audio. A concurrent
     # blocking Windows pipe read during native imports can stall initialization.
     try:
+        if (os.cpu_count() or 1) >= 12:
+            local_speech.THREADS = 6
         asr = await asyncio.to_thread(Model, "whisper:small")
         emit("asr-ready")
     except Exception:
         emit("unavailable")
         await client.aclose()
         return
+    priming = ort.RunOptions()
     ready = asyncio.create_task(announce_ready())
     inputs = set()
-    prediction = None
     while line := await asyncio.to_thread(sys.stdin.buffer.readline):
         msg = json.loads(line)
         call_id.set(msg["call"])
-        if msg["op"] in ("end", "bind", "mute", "interrupt", "cancel"):
-            prediction = None
-        if msg["op"] == "bind":
+        if msg["op"] in ("submit", "end", "mute"):
+            priming.terminate = True
+        if msg["op"] == "prime":
+            warmup = asyncio.create_task(prime())
+            inputs.add(warmup)
+            warmup.add_done_callback(inputs.discard)
+        elif msg["op"] == "bind":
             bound = None
             try:
                 capture, bubble = msg.get("capture"), msg.get("bubble")
@@ -515,14 +528,11 @@ async def main():
         elif msg["op"] == "repeat":
             revisions.setdefault(msg["task"], msg["revision"])
             schedule(speak(msg["task"], msg["revision"], msg["text"], speech_epoch))
-        elif msg["op"] == "prepare" and not muted and not prediction and not recognition_lock.locked():
-            prediction = (msg, asyncio.create_task(prepare(msg)))
         elif msg["op"] == "submit" and msg["turn"] not in turns:
             turns.add(msg["turn"])
             work = asyncio.create_task(
-                process_turn(msg, generation, bound, speech_epoch, prediction)
+                process_turn(msg, generation, bound, speech_epoch)
             )
-            prediction = None
             inputs.add(work)
             work.add_done_callback(inputs.discard)
     await ready

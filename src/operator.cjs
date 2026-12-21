@@ -164,6 +164,7 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
     if (replaying && (e.final || e.kind === 'silent')) replay = null;
     if (!replaying && e.kind !== 'ready' && !(e.kind === 'error' && !e.call) && (!call || e.call !== call))
       return;
+    if (e.kind === 'ready' && !call && !replay) send({ op: 'prime' });
     if (['ready', 'error', 'heard', 'empty', 'dialogue'].includes(e.kind))
       return notify(e.kind, e.text || e.reason);
     const audio = () =>
@@ -329,9 +330,6 @@ function startOperator({ root, base, activity, publish, notify, geometry }) {
       replay = null;
       call = randomUUID();
       send({ op: 'bind', hwnd, capture, bubble, owner: process.pid });
-    },
-    prepare(pcm, rate) {
-      if (call) send({ op: 'prepare', pcm: Buffer.from(pcm).toString('base64'), rate });
     },
     submit(pcm, rate, steer, captured) {
       const turn = randomUUID();

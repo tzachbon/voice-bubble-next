@@ -203,7 +203,7 @@ app.whenReady().then(() => {
     const y = Math.max(area.y, Math.min(bounds.y + bounds.height - height, area.y + area.height - height));
     win.setBounds({ ...bounds, y, height });
   });
-  function validateAudio(pcm, rate) {
+  handle('utterance', (pcm, rate, steer, focus) => {
     if (
       !active ||
       !(pcm instanceof Uint8Array) ||
@@ -214,13 +214,6 @@ app.whenReady().then(() => {
       rate > 96000
     )
       throw Error('Invalid audio');
-  }
-  handle('prepare', (pcm, rate) => {
-    validateAudio(pcm, rate);
-    if (pcm.byteLength <= rate * 26) operator.prepare(pcm, rate);
-  });
-  handle('utterance', (pcm, rate, steer, focus) => {
-    validateAudio(pcm, rate);
     operator.submit(pcm, rate, steer, focus);
   });
   handle('cancel', (id) => operator?.cancel(id));
@@ -248,6 +241,9 @@ app.whenReady().then(() => {
         notify('shortcut-unavailable');
       }
     }
+  }, () => {
+    stop();
+    app.quit();
   });
 });
 app.on('will-quit', () => {

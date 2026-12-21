@@ -36,6 +36,16 @@ const exe = process.env.VBN_EXE;
         window.output=[];
         window.blocks=[];
         window.turns=[];
+        const bubble=document.querySelector('.bubble');
+        const readiness=new MutationObserver(checkReady);
+        function checkReady(){
+          if(bubble.dataset.ready==='true'){
+            window.readyAt=Date.now();
+            readiness.disconnect();
+          }
+        }
+        readiness.observe(bubble,{attributes:true,attributeFilter:['data-ready']});
+        checkReady();
         const open=AudioContext.prototype.createMediaStreamSource;
         AudioContext.prototype.createMediaStreamSource=function(stream){
           window.mic=stream;
@@ -185,6 +195,7 @@ const exe = process.env.VBN_EXE;
               JSON.stringify({
                 ...ui,
                 launchedAt,
+                readyAt: await evaluate('window.readyAt'),
                 copied,
                 turns: await evaluate('turns'),
                 voiced: (blocks.reduce((n, block) => n + block.size, 0) * 1000) / rate,

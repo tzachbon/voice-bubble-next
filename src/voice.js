@@ -181,7 +181,6 @@
       let chunks = [],
         speech = 0,
         capturedFocus,
-        prepared = false,
         discarded = false,
         quiet = 0;
       discardCorrection = (cancelledTask) => {
@@ -216,17 +215,6 @@
         } else {
           quiet += samples.length;
           if (!speech && chunks.length > 6) chunks.shift();
-          // Predict only a short digital-silence tail. The worker compares every
-          // byte against the completed utterance before reusing recognition.
-          if (!prepared && !discarded && speech > rate * 0.2 && quiet >= rate * 0.16 &&
-              quiet <= rate * 0.3 && chunks.length * samples.length < rate * 12 &&
-              chunks.at(-1).every(x => x === 0)) {
-            prepared = true;
-            const remaining = Math.floor((rate * 0.52 - quiet) / samples.length) + 1;
-            const predicted = new Int16Array((chunks.length + remaining) * samples.length);
-            chunks.forEach((c, i) => predicted.set(c, i * samples.length));
-            api.prepare?.(new Uint8Array(predicted.buffer), rate).catch(() => {});
-          }
         }
         if ((speech && quiet > rate * 0.52) || chunks.length * samples.length > rate * 150) {
           if (!discarded && speech > rate * 0.2) {
@@ -240,7 +228,6 @@
             if (steer === capturedSteer) steer = null;
           }
           capturedSteer = null;
-          prepared = false;
           chunks = [];
           discarded = false;
           speech = quiet = 0;

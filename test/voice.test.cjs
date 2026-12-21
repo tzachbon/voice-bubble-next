@@ -359,7 +359,7 @@ test('synthesis failure closes output-only replay but preserves a live call', as
     assert.equal(q('.status span').textContent, 'Audio unavailable');
   }
 });
-test('silent tail prepares identical samples, never commits early or loses resumed speech', async () => {
+test('quiet background and resumed corrections each produce exactly one complete inference', async () => {
   for (const resume of [false, true]) {
     const { api, q } = renderer();
     const prepared = [], submitted = [];
@@ -369,13 +369,13 @@ test('silent tail prepares identical samples, never commits early or loses resum
     const feed = (...levels) => levels.forEach(level =>
       api.processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(level)}}));
     feed(.5,.5,0,0);
-    assert.equal(prepared.length, 1);
+    assert.equal(prepared.length, 0);
     assert.equal(submitted.length, 0);
     if (resume) feed(.75,.75,0,0);
-    feed(0,0,0);
+    feed(.001,.001,.001);
     assert.equal(submitted.length, 1);
-    assert.equal(prepared.length, 1);
-    assert.equal(Buffer.from(prepared[0]).equals(Buffer.from(submitted[0])), !resume);
-    if (resume) assert.equal(submitted[0].length, 11 * 4096);
+    assert.equal(prepared.length, 0);
+    assert.equal(submitted[0].length, (resume ? 11 : 7) * 4096);
+    if (resume) assert.equal(new Int16Array(submitted[0].buffer)[4 * 2048], Math.round(.75 * 32767));
   }
 });
